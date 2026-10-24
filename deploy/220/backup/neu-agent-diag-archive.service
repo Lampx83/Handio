@@ -1,0 +1,37 @@
+[Unit]
+Description=NEU Agent - luu tru nhat ky chan doan ra tep nen (chi doc nguon, khong xoa)
+After=neu-agent-diag.service
+
+[Service]
+Type=oneshot
+User=neu-diag
+Group=neu-diag
+ExecStart=/usr/bin/python3 /usr/local/lib/neu-agent-backup/archive-diag.py
+# Chỉ đọc /var/lib/neu-agent/diag (qua ProtectSystem=strict), chỉ ghi vào thư mục lưu trữ. Không cần mạng.
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/neu-agent/diag-archive
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=256M
+TasksMax=16
+TimeoutStartSec=1h

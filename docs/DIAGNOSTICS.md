@@ -38,7 +38,7 @@ Phía nginx, nhật ký `/var/log/nginx/neu-agent-access.json.log` chỉ có: gi
 ## 3. Luồng dữ liệu
 
 ```
-ứng dụng ─POST /agent/diag (SSO)─▶ nginx ─X-User-Email─▶ collector.py (127.0.0.1:4190) ─▶ /var/lib/neu-agent/diag/YYYY-MM-DD.jsonl (0600, xoá sau 90 ngày)
+ứng dụng ─POST /agent/diag (SSO)─▶ nginx ─X-User-Email─▶ collector.py (127.0.0.1:4190) ─▶ /var/lib/neu-agent/diag/YYYY-MM-DD.jsonl (0600, KHÔNG tự xoá; xem "Lưu giữ dữ liệu")
 nginx JSON log ──┐
 diag JSONL ──────┴─▶ report.py (hằng ngày 06:30) ─▶ /var/lib/neu-agent/reports/{YYYY-MM-DD,latest}.{md,html,json}
 healthz.py (5 phút; chat thật 15 phút) ─▶ /var/lib/neu-agent/health.json (+ /var/log/neu-agent/health.log khi lỗi) ─▶ /agent/healthz chỉ trả {"ok":true|false}
@@ -71,10 +71,10 @@ sudo ./diag/install-diag.sh --admin ban@neu.edu.vn           # người dùng ne
 
 Chỉ email (hoặc tên đăng nhập) trong `/etc/neu-agent/admins.txt` mới xem được. Trang mặc định (`index.html`, do `deploy/220/diag/stats.py` tạo, **tự làm mới mỗi 10 phút** bởi `neu-agent-diag-stats.timer`) gồm:
 
-- **Số người dùng**: 24 giờ / 7 ngày / 30 ngày / cả 90 ngày giữ dữ liệu; người dùng mới 7 ngày; tỷ lệ quay lại (tuần này so với tuần trước); số máy cài hoạt động.
+- **Số người dùng**: 24 giờ / 7 ngày / 30 ngày / cả 90 ngày gần nhất (cửa sổ thống kê); người dùng mới 7 ngày; tỷ lệ quay lại (tuần này so với tuần trước); số máy cài hoạt động.
 - **Chọn khoảng thời gian** (nút trên thanh đầu trang): 1 ngày và 3 ngày chia theo **giờ**, 7/30/90 ngày chia theo ngày. 30 ngày là `index.html`; các khoảng khác là `index-1d.html`, `index-3d.html`, `index-7d.html`, `index-90d.html`, cùng được tạo mỗi 10 phút trong một lượt đọc dữ liệu (không cần cấu hình thêm). Các thẻ số đầu trang luôn theo cửa sổ cố định 24 giờ/7 ngày/30 ngày. Số liệu nginx theo giờ lấy từ nhật ký 14 ngày nên đủ cho 1–3 ngày; biểu đồ hạn mức token chỉ đếm theo ngày nên ở 1d/3d luôn hiện 7 ngày.
 - **Biểu đồ theo khoảng đã chọn** (mặc định 30 ngày): người dùng hoạt động, người dùng mới, lượt làm việc (kèm lượt lỗi), lệnh gọi mô hình qua nginx (kèm 5xx), lượt tải bản cài, lượt Desktop kiểm tra cập nhật; lượt làm việc theo giờ trong ngày (giờ VN).
-- **So sánh**: mỗi khoảng có đường đứt nét của kỳ liền trước cùng độ dài (không có ở 90 ngày vì dữ liệu chỉ giữ 90 ngày), vạch tím ở ngày một phiên bản mới xuất hiện (≥ 2 người dùng), vòng đỏ ở cột bất thường (tỷ lệ lỗi, p95, 5xx; điều kiện xảy ra ở > 40% cột được gộp thành "mức nền").
+- **So sánh**: mỗi khoảng có đường đứt nét của kỳ liền trước cùng độ dài (không có ở 90 ngày vì cửa sổ thống kê chỉ 90 ngày), vạch tím ở ngày một phiên bản mới xuất hiện (≥ 2 người dùng), vòng đỏ ở cột bất thường (tỷ lệ lỗi, p95, 5xx; điều kiện xảy ra ở > 40% cột được gộp thành "mức nền").
 - **Chất lượng theo phiên bản / tab / mô hình / nền tảng** (bảng sắp xếp được): lượt, % lỗi, % lặp/hết bước, % bị ngắt, p50/p95 thời gian một lượt và tới token đầu. Dùng sau mỗi lần phát hành.
 - **Công cụ**: tỷ lệ lỗi chỉ tính trên các phiên bản ứng dụng đã gắn mã lý do lỗi (bản cũ không phân biệt "chương trình/test lỗi" nên bị loại và ghi riêng "chưa phân loại"); công cụ × lý do lỗi; công cụ chạy chậm (≥ 5 giây); tín hiệu theo công cụ; lỗi gọi mô hình theo mã HTTP.
 - **Ngữ cảnh, bước, quyền**: % lượt ngữ cảnh ≥ 85% và số lần nén; số bước mỗi lượt p50/p95; số lần được cho phép/bị từ chối.
@@ -210,3 +210,8 @@ ssh 220 sudo -n -u neu-diag /usr/local/sbin/neu-share-read --list 20            
 - sudoers (`/etc/sudoers.d/neu-share-read`, do `install-diag.sh` tạo, kiểm bằng `visudo -cf`) chỉ cho nhóm `neu-diag` chạy **đúng lệnh này** dưới tài khoản `neu-diag`, không phải root. Thêm người vào nhóm: `sudo ~/neu-agent-220/quota/quota.sh capture grant <user>`.
 - Trợ lý AI (Claude Code) chỉ cần quy tắc cho phép hẹp, ví dụ `Bash(ssh 220 sudo -n -u neu-diag /usr/local/sbin/neu-share-read:*)`, rồi dán liên kết chia sẻ cho nó. Kết quả phân tích nên thành ca kiểm thử đã ẩn danh (`FakeLlm`), không chép nội dung vào kho mã.
 
+## Lưu giữ dữ liệu (nghiên cứu)
+
+- Bộ thu **không còn tự xoá** tệp ngày (`NEU_DIAG_RETENTION_DAYS` mặc định 0 = giữ mãi; đặt N>0 để xoá sau N ngày như trước). Trang thống kê vẫn chỉ đọc 90 ngày gần nhất nên không chậm dần. Mỗi ngày tối đa 100 MB (giới hạn sẵn có).
+- Lưu trữ ra tệp nén để chép ra khỏi máy: `deploy/220/backup/archive-diag.py` (chỉ đọc nguồn, không xoá; mỗi ngày một `.jsonl.gz` + mã băm; kiểm lại sau khi nén) chạy hằng đêm bằng `neu-agent-diag-archive.timer` (cài tay, xem đầu tệp script). Sau đó chép thư mục `/var/lib/neu-agent/diag-archive` ra máy khác qua rsync/SSH.
+- Bí mật HMAC `/etc/neu-agent/diag-secret` đã nằm trong sao lưu hằng đêm đã mã hoá (`backup/backup.py`), nhưng bản sao lưu đó chỉ có tác dụng khi đã cài khoá công khai và đẩy ra máy khác. Nên cất thêm một bản ở nơi an toàn ngoài máy 220 (trình quản lý mật khẩu): mất bí mật thì mã người dùng (`uid`) trong dữ liệu lưu trữ không đối chiếu được nữa và không tính lại được.

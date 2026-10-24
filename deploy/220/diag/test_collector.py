@@ -136,6 +136,17 @@ class StoreTests(unittest.TestCase):
             self.assertIn("2026-07-10.jsonl", left)
             self.assertIn("notes.txt", left)  # tệp lạ không đụng tới
 
+    def test_retention_zero_never_deletes(self):
+        with tempfile.TemporaryDirectory() as d:
+            now = datetime.datetime(2026, 10, 8, 12, tzinfo=datetime.timezone.utc).timestamp()
+            st = C.Store(os.path.join(d, "diag"), now=lambda: now)  # mặc định: không xoá
+            self.assertEqual(st.retention, 0)
+            for name in ("2020-01-01.jsonl", "2026-07-09.jsonl", "2026-10-01.jsonl"):
+                open(os.path.join(st.dir, name), "w").close()
+            self.assertEqual(st.prune(), 0)
+            self.assertEqual(sorted(os.listdir(st.dir)), ["2020-01-01.jsonl", "2026-07-09.jsonl", "2026-10-01.jsonl"])
+            self.assertEqual(st.last_prune, now)
+
     def test_file_size_cap(self):
         with tempfile.TemporaryDirectory() as d:
             st = C.Store(d, max_file_bytes=100)

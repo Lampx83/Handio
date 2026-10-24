@@ -1,0 +1,10 @@
+[Unit]
+Description=NEU Agent - luu tru nhat ky chan doan hang dem
+
+[Timer]
+OnCalendar=*-*-* 03:10:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
