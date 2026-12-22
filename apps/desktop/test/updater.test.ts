@@ -78,6 +78,25 @@ describe("Updater", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("chưa đăng nhập mà chủ động kiểm tra: nói rõ cần đăng nhập, không báo nhầm 'đang dùng bản mới nhất'", async () => {
+    const { u, calls } = setup({ headers: null });
+    expect(await u.check(true)).toMatchObject({ phase: "error", error: expect.stringMatching(/đăng nhập/i) });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("đã tải xong rồi bấm kiểm tra lại: vẫn 'sẵn sàng cài', không bắt tải lại; kiểm tra lỗi cũng không mất bản đã tải", async () => {
+    let broken = false;
+    const s = setup();
+    const d = (s.u as unknown as { d: UpdaterDeps }).d;
+    const real = d.fetch;
+    d.fetch = (async (...x: Parameters<typeof fetch>) => { if (broken) throw new TypeError("fetch failed"); return real(...x); }) as typeof fetch;
+    await s.u.check();
+    expect((await s.u.download()).phase).toBe("ready");
+    expect(await s.u.check(true)).toMatchObject({ phase: "ready", latest: "0.2.0", savedPath: expect.any(String) });
+    broken = true;
+    expect(await s.u.check(true)).toMatchObject({ phase: "ready", savedPath: expect.any(String) });
+  });
+
   it("không có bản mới thì ở trạng thái idle", async () => {
     const { u } = setup({ latest: latest({ version: "0.1.0" }) });
     expect((await u.check()).phase).toBe("idle");

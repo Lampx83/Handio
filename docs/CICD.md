@@ -17,7 +17,7 @@
 | Gắn tag `v*` bằng tay | `release.yml` | Giống trên (quy trình phát hành tay, `docs/RELEASE.md`). Chạy tay (Actions → Release) với `publish_to_server` bỏ chọn = chỉ dựng thử. |
 | Pull request đổi `packages/` hoặc `apps/` | `ci.yml` (job *Nhật ký thay đổi*) | **Bắt buộc** `CHANGELOG.md` có thay đổi; không bắt buộc thì gắn nhãn `khong-changelog`. |
 
-**Không tự triển khai** (làm tay, hiếm khi đổi): dịch vụ đăng nhập (`deploy/220/auth/install-auth.sh`, cần mã bí mật Entra), máy 222 (`deploy/222`).
+**Không tự triển khai** (làm tay, hiếm khi đổi): dịch vụ đăng nhập (`deploy/220/auth/install-auth.sh`, cần mã bí mật Entra), cổng hạn mức (`deploy/220/quota/install-quota.sh`), máy 222 (`deploy/222`).
 
 ### Cách cho người dùng Desktop có bản mới nhất
 

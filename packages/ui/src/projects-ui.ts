@@ -1,5 +1,5 @@
 import type { AgentController, Profile, UiState } from "@neu/agent-core";
-import { clear, h } from "./dom";
+import { clear, guardUnsaved, h } from "./dom";
 import { icon } from "./icons";
 
 const NOUN: Record<Profile, { one: string; ph: string; ex: string }> = {
@@ -63,10 +63,12 @@ export async function openInstructions(ctl: AgentController, st: UiState, done: 
   const dlg = h("dialog", { class: "proj-dlg" });
   const ta = h("textarea", { rows: "14", maxlength: "20000", placeholder: NOUN[st.profile].ex, "aria-label": "Hướng dẫn dự án" });
   ta.value = cur;
+  const start = ta.value;
   const nameIn = h("input", { type: "text", maxlength: "60", "aria-label": "Tên dự án" });
   nameIn.value = st.projectName;
+  const mayDiscard = guardUnsaved(dlg, () => ta.value !== start || nameIn.value !== st.projectName);
   dlg.append(
-    h("div", { class: "dh" }, "Sửa dự án", h("button", { class: "btn sm", type: "button", onclick: () => dlg.close() }, "Đóng")),
+    h("div", { class: "dh" }, "Sửa dự án", h("button", { class: "btn sm", type: "button", onclick: () => mayDiscard() && dlg.close() }, "Đóng")),
     h("div", { class: "db" },
       h("label", {}, "Tên dự án", nameIn),
       h("p", { class: "hint" }, "Hướng dẫn cho agent: lưu trong ", h("code", {}, "AGENTS.md"), "; agent đọc ở mọi cuộc trò chuyện của dự án."),

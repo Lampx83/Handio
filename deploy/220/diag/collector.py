@@ -19,7 +19,7 @@ kiểm tra chặt theo lược đồ (schema.json, dùng chung với mã TypeScr
 
 Định danh: uid = HMAC-SHA256(bí mật máy chủ, email viết thường)[:16 hex]. Trong các tệp chẩn đoán JSONL email KHÔNG được lưu, KHÔNG được ghi nhật ký.
 Ngoại lệ có chủ đích: sổ "ai đã dùng" users-seen.json (Registry) giữ email/tên đăng nhập thật + nền tảng để quản trị viên xem; chỉ qua /admin/api/accounts.
-Dữ liệu: mỗi sự kiện một dòng {"ts_srv","uid","a":{app},"e":{event}} vào <DIAG_DIR>/YYYY-MM-DD.jsonl (UTC, quyền 0600); xoá sau 90 ngày.
+Dữ liệu: mỗi sự kiện một dòng {"ts_srv","uid","a":{app},"e":{event}} vào <DIAG_DIR>/YYYY-MM-DD.jsonl (UTC, quyền 0600); KHÔNG tự xoá (dữ liệu nghiên cứu; NEU_DIAG_RETENTION_DAYS=N>0 để xoá sau N ngày).
 """
 import datetime
 import hashlib
@@ -184,7 +184,7 @@ class Limiter:
 
 # ---------------------------------------------------------------- lưu trữ JSONL theo ngày
 class Store:
-    def __init__(self, directory, retention_days=90, max_file_bytes=100 * 1024 * 1024, now=time.time):
+    def __init__(self, directory, retention_days=0, max_file_bytes=100 * 1024 * 1024, now=time.time):
         self.dir, self.retention, self.max_bytes, self.now = directory, retention_days, max_file_bytes, now
         self.lock = threading.Lock()
         os.makedirs(self.dir, mode=0o700, exist_ok=True)
@@ -214,7 +214,10 @@ class Store:
         return True
 
     def prune(self):
-        """Xoá tệp ngày quá hạn (mặc định 90 ngày). Trả về số tệp đã xoá."""
+        """Xoá tệp ngày quá hạn. retention_days <= 0 (mặc định) = KHÔNG BAO GIỜ xoá. Trả về số tệp đã xoá."""
+        if self.retention <= 0:
+            self.last_prune = self.now()
+            return 0
         cutoff = datetime.datetime.fromtimestamp(self.now(), datetime.timezone.utc).date() - datetime.timedelta(days=self.retention)
         n = 0
         for name in os.listdir(self.dir):
@@ -345,7 +348,7 @@ class Config:
         self.reports_dir = kw.get("reports_dir", "")
         self.health_file = kw.get("health_file", "")
         self.admins_file = kw.get("admins_file", "")
-        self.retention_days = kw.get("retention_days", 90)
+        self.retention_days = kw.get("retention_days", 0)
         self.schema = kw.get("schema") or load_schema()
         self.limiter = kw.get("limiter") or Limiter()
         self.store = kw.get("store") or Store(self.diag_dir, self.retention_days)
@@ -965,7 +968,7 @@ def main():
         reports_dir=os.environ.get("NEU_DIAG_REPORTS", "/var/lib/neu-agent/reports"),
         health_file=os.environ.get("NEU_DIAG_HEALTH", "/var/lib/neu-agent/health.json"),
         admins_file=os.environ.get("NEU_DIAG_ADMINS_FILE") or os.path.join(cred, "admins"),
-        retention_days=int(os.environ.get("NEU_DIAG_RETENTION_DAYS", "90")),
+        retention_days=int(os.environ.get("NEU_DIAG_RETENTION_DAYS", "0") or "0"),
         secret=_read_secret(),
         accounts_sock=os.environ.get("NEU_ACCOUNTS_SOCK", "/run/neu-agent-accounts/accounts.sock"),
         public_host=os.environ.get("NEU_PUBLIC_HOST", "ai.neu.edu.vn"),

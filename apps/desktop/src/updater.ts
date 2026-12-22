@@ -112,15 +112,21 @@ export class Updater {
 
   /** Kiểm tra bản mới. `manual`: người dùng chủ động bấm (hiện cả khi họ từng chọn "Để sau"). */
   async check(manual = false): Promise<UpdateState> {
-    if (this.busy || this.state.phase === "downloading") return this.status();
+    if (this.busy || this.state.phase === "downloading" || this.state.phase === "installing") return this.status();
+    const ready = this.state.phase === "ready"; // đã có bản tải xong: kiểm tra lại không được làm mất nó
     this.busy = true;
     try {
       const headers = await this.d.headers();
-      if (!headers) return this.status(); // chưa đăng nhập: không kiểm tra
-      if (manual) this.set({ phase: "checking", error: undefined });
+      if (!headers) {
+        // chưa đăng nhập: không kiểm tra được; người dùng chủ động bấm thì nói rõ (đừng để hiểu là "đang dùng bản mới nhất")
+        if (manual && !ready) this.set({ phase: "error", error: "Hãy đăng nhập (và kiểm tra kết nối mạng) rồi kiểm tra lại." });
+        return this.status();
+      }
+      if (manual && !ready) this.set({ phase: "checking", error: undefined });
       this.dismissed = (await this.d.loadDismissed?.().catch(() => "")) ?? "";
       const info = await checkForUpdate(this.d.version, this.d.fetch, { url: new URL("latest.json", this.d.baseUrl).href, platform: this.d.platform, headers });
       const checkedAt = (this.d.now ?? Date.now)();
+      if (!info && ready) return this.status();
       if (!info) {
         this.set({ phase: manual ? "error" : this.state.phase === "checking" ? "idle" : this.state.phase, error: manual ? "Không kiểm tra được bản mới lúc này. Hãy thử lại sau." : undefined, checkedAt });
         return this.status();
@@ -132,7 +138,7 @@ export class Updater {
         return this.status();
       }
       const f = pickFile(info.files, this.d.platform, this.d.arch);
-      this.set({ phase: this.state.phase === "ready" && this.state.latest === info.latest ? "ready" : "available", latest: info.latest, notes: info.notes, released: info.released, required: info.required,
+      this.set({ phase: ready && this.state.latest === info.latest ? "ready" : "available", latest: info.latest, notes: info.notes, released: info.released, required: info.required,
         file: f ? { name: f.name, ...(f.size ? { size: f.size } : {}) } : undefined, canInstall: !!(f && this.d.canInstall?.(f.name)), error: undefined, checkedAt });
       // tự cập nhật: tải nền ngay khi có bản mới và máy cài thẳng được (kiểm mã băm như thường; cài khi đóng ứng dụng)
       if (this.state.phase === "available" && f && this.state.canInstall && this.d.auto?.() && this.d.install && !(this.state.error)) void this.download(true);

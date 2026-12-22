@@ -2,7 +2,9 @@
 import http.client
 import json
 import os
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -574,6 +576,30 @@ class GroupTests(GatewayCase):
             self.assertEqual(Q.parse_groups(json.load(f))["index"], {SV: "lop-a"})
 
 
+class ShellTests(unittest.TestCase):
+    def test_group_command_writes_the_groups_file_not_a_file_named_0(self):
+        """GROUPS là biến đặc biệt của bash (mã nhóm của người chạy): gán bị bỏ qua, nên `quota.sh group` từng ghi vào tệp "0" ở thư mục hiện tại."""
+        here = os.path.dirname(os.path.abspath(__file__))
+        with tempfile.TemporaryDirectory() as d:
+            for x in ("quota", "diag", "etc", "var", "cwd"):
+                os.mkdir(os.path.join(d, x))
+            with open(os.path.join(here, "quota.sh"), encoding="utf-8") as f:
+                sh = f.read()
+            for a, b in (("/etc/neu-agent", d + "/etc"), ("/var/lib/neu-agent/quota", d + "/var"), ("/usr/local/lib/neu-agent-diag", d + "/khong-co"), ('[ "$(id -u)" -eq 0 ]', "true")):
+                self.assertIn(a, sh)
+                sh = sh.replace(a, b)
+            with open(os.path.join(d, "quota", "quota.sh"), "w", encoding="utf-8") as f:
+                f.write(sh)
+            shutil.copy(os.path.join(here, "..", "diag", "quota_admin.py"), os.path.join(d, "diag"))
+            with open(os.path.join(d, "etc", "quota.json"), "w") as f:
+                f.write("{}")
+            r = subprocess.run(["bash", os.path.join(d, "quota", "quota.sh"), "group", "create", "lop-thu"], cwd=os.path.join(d, "cwd"), capture_output=True, text=True, timeout=30)
+            self.assertEqual(os.listdir(os.path.join(d, "cwd")), [], r.stdout + r.stderr)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            with open(os.path.join(d, "var", "groups.json"), encoding="utf-8") as f:
+                self.assertIn("lop-thu", f.read())
+
+
 class PureTests(unittest.TestCase):
     def test_tiers_and_limits(self):
         cfg = Q.load_config("/không/có")
@@ -820,6 +846,43 @@ class FlowTests(GatewayCase):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         c.request("POST", Q.CHAT_PATH, body=b"{hong", headers={"X-User-Email": SV})
         self.assertEqual(c.getresponse().status, 400)
+
+    def raw_post(self, data):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        self.addCleanup(c.close)
+        c.request("POST", Q.CHAT_PATH, body=data, headers={"X-User-Email": SV, "X-Neu-Tab": "code", "Content-Type": "application/json"})
+        r = c.getresponse()   # cổng đóng kết nối không trả lời = nginx chuyển thẳng tới Kong = bỏ qua hạn mức
+        return r.status, r.read()
+
+    def test_lone_surrogate_does_not_bypass_the_gateway(self):
+        st, _ = self.raw_post(b'{"model":"m","stream":true,"messages":[{"role":"user","content":"a\\ud800b"}]}')
+        self.assertEqual(st, 200)
+        self.assertGreater(self.used(SV), 0)
+        self.assertEqual(self.up.requests[-1]["body"]["messages"][0]["content"], "a\ud800b")
+
+    def test_deeply_nested_json_is_refused_not_crashing(self):
+        st, out = self.raw_post(b'{"model":"m","x":' + b"[" * 200_000 + b"]" * 200_000 + b"}")
+        self.assertEqual((st, json.loads(out)["error"]), (400, "json"))
+        self.assertEqual(self.up.requests, [])
+
+    def test_unexpected_error_before_reply_is_500_json_and_releases_the_slot(self):
+        real = Q.quota_info
+        self.addCleanup(setattr, Q, "quota_info", real)
+
+        def boom(*a, **k):
+            raise RuntimeError("hỏng")
+        Q.quota_info = boom
+        st, out = self.raw_post(b'{"model":"m","messages":[]}')
+        self.assertEqual((st, json.loads(out)["error"]), (500, "internal"))
+        self.assertNotIn("hỏng", out.decode())
+        self.assertEqual(self.ctx.active, {})
+
+    def test_cancelled_image_request_is_not_estimated_from_base64_size(self):
+        self.up.stream_body = sse(with_usage=False, text="x" * 30)
+        img = "data:image/png;base64," + "A" * 1_500_000
+        self.post(body={"model": "m", "stream": True, "messages": [{"role": "user", "content": [{"type": "text", "text": "tả ảnh"}, {"type": "image_url", "image_url": {"url": img}}]}]})
+        self.assertGreater(self.used(SV), 500)       # ảnh vẫn được tính một mức cố định
+        self.assertLess(self.used(SV), 10_000)       # trước đây ~500.000 token: mất nửa hạn mức ngày vì bấm Dừng
 
     def test_quota_endpoint_and_health(self):
         self.store.add(Q.vn_day(T0), self.uid(SV), "student", 1_000_000, 850_000, 0)

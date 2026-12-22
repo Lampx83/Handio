@@ -122,6 +122,8 @@ try {
   check("trang giới thiệu ở /agent/ không bị lưu đệm và có CSP chặt", /no-store/.test(r1.headers["cache-control"] ?? "") && /default-src 'none'/.test(r1.headers["content-security-policy"] ?? ""));
   const r1b = await req("/agent/index.html");
   check("chưa đăng nhập: tệp khác của ứng dụng (/agent/index.html) vẫn chuyển tới đăng nhập (302)", r1b.status === 302 && r1b.headers.location.startsWith("/agent/oauth2/sign_in"), r1b.headers.location);
+  const inj = await req("/agent/x%0d%0aX-Chen:%201%0d%0aSet-Cookie:%20a=b");
+  check("đường dẫn có %0d%0a không chèn được header vào phản hồi chuyển tới đăng nhập", inj.status === 302 && !("x-chen" in inj.headers) && !/a=b/.test(String(inj.headers["set-cookie"] ?? "")) && /%0d%0a/i.test(inj.headers.location), inj.headers.location);
   const s1 = await req("/agent/oauth2/start?rd=/agent/");
   check("/agent/oauth2/start chuyển tới nhà cấp danh tính với PKCE S256 và redirect_uri đúng", s1.status === 302 && /code_challenge_method=S256/.test(s1.headers.location) && s1.headers.location.includes(encodeURIComponent("https://ai.neu.edu.vn/agent/oauth2/callback")), s1.headers.location?.slice(0, 90));
   const api0 = await req("/agent/vllm/v1/models");
@@ -160,6 +162,10 @@ try {
   check("đã đăng nhập: DELETE/PUT lên API quản trị bị nginx chặn (chỉ GET/HEAD/POST)", admD.status === 403 && admPut.status === 403, `${admD.status}/${admPut.status}`);
   const admBig = await req("/agent/admin/api/accounts", { method: "POST", headers: { ...jsonH, Cookie: cookie }, body: JSON.stringify({ op: "add", name: "x".repeat(4000) }) });
   check("thân POST quá lớn (>2 KB) bị nginx từ chối 413 trước khi tới collector", admBig.status === 413, String(admBig.status));
+  const qBody = (n) => JSON.stringify({ op: "group_add", name: "lop", idents: ["x".repeat(n)] });
+  const qPost = (n, h = { Cookie: cookie }) => req("/agent/admin/api/quota", { method: "POST", headers: { ...jsonH, ...h }, body: qBody(n) });
+  const [q20, q40, q0, qDel] = [await qPost(20_000), await qPost(40_000), await qPost(100, {}), await req("/agent/admin/api/quota", { method: "DELETE", headers: { Cookie: cookie } })];
+  check("API hạn mức nhận danh sách lớp 20 KB, từ chối 40 KB (413), vẫn bắt đăng nhập (302) và chặn DELETE (403)", q20.status !== 413 && q20.status !== 403 && q40.status === 413 && q0.status === 302 && qDel.status === 403, [q20, q40, q0, qDel].map((r) => r.status).join("/"));
   const api1 = await req("/agent/vllm/v1/models", { headers: { Cookie: cookie } });
   const j1 = JSON.parse(api1.body || "{}");
   check("đã đăng nhập: API tới gateway; key do MÁY CHỦ gắn, Authorization bị gỡ, gửi kèm email người dùng", api1.status === 200 && j1.key === "testkey" && j1.auth === "" && j1.user === "lan@neu.edu.vn" && j1.uri === "/vllm/v1/models", JSON.stringify(j1));

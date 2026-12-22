@@ -72,6 +72,8 @@ export interface PermissionResponse {
 
 export type SessionEvent =
   | { type: "turn_start" }
+  /** Tin vừa gửi KHÔNG được nhận (đã có thông báo lý do ngay trước đó): giao diện trả chữ về ô nhập, thôi hiện "Đang làm việc". */
+  | { type: "send_rejected"; text: string }
   | { type: "text"; depth: number; delta: string }
   | { type: "reasoning"; depth: number; delta: string }
   | { type: "message_end"; depth: number; text: string }
@@ -254,6 +256,8 @@ export interface AgentController {
   /** Hướng dẫn riêng của dự án (tệp AGENTS.md ở thư mục gốc dự án). */
   instructionsGet?(): Promise<string>;
   instructionsSet?(text: string): Promise<void>;
+  /** Những gì đang hiện của cuộc trò chuyện đang mở, để dựng lại giao diện sau khi nạp lại cửa sổ: hội thoại + yêu cầu duyệt/câu hỏi đang chờ. */
+  currentView?(): Promise<{ history: HistoryItem[]; pending: PermissionRequest[] }>;
   /** Lịch sử trò chuyện của dự án đang mở. */
   chatList?(): Promise<ChatMeta[]>;
   chatOpen?(id: string): Promise<{ id: string; title: string; history: HistoryItem[] } | { error: string }>;

@@ -42,6 +42,8 @@ export interface Env {
   remove(path: string): Promise<void>;
   /** Đường dẫn thật (theo symlink) của đường dẫn ĐÃ TỒN TẠI; ném lỗi nếu chưa có. */
   realpath(path: string): Promise<string>;
+  /** Đích ghi trong symlink (kể cả khi đích chưa tồn tại); null nếu không phải symlink. Nơi không có symlink thì để trống. */
+  readlink?(path: string): Promise<string | null>;
   /**
    * Sandbox đang bao quanh `exec` (nếu có): "seatbelt" (macOS) hoặc "docker" (container, `image`/`ports`).
    * `note`: lý do quay về cách cũ (vd Docker không chạy) hoặc từ chối, để nói rõ với người dùng và mô hình.

@@ -91,6 +91,7 @@ class IpcController implements AgentController {
   projectRename = (id: string, name: string) => this.call<void>("projectRename", id, name);
   instructionsGet = () => this.call<string>("instructionsGet");
   instructionsSet = (t: string) => this.call<void>("instructionsSet", t);
+  currentView = () => this.call<any>("currentView");
   chatList = () => this.call<ChatMeta[]>("chatList");
   chatOpen = (id: string) => this.call<{ id: string; title: string; history: HistoryItem[] } | { error: string }>("chatOpen", id);
   chatRemove = (id: string) => this.call<void>("chatRemove", id);

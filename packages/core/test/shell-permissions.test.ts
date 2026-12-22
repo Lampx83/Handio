@@ -198,3 +198,47 @@ describe("chế độ Tự động (auto)", () => {
     expect(p.decide(bash, { command: "npm test" }).decision).toBe("ask");
   });
 });
+
+describe("lệnh chỉ-đọc không được lộ tệp bí mật qua ký tự đại diện, đệ quy hay tuỳ chọn", () => {
+  it("hỏi khi mẫu có thể khớp tệp bí mật", () => {
+    for (const c of ["cat .env*", "cat .e?v", "cat *", "head -5 *.pem", "cat config/*.json", "cat id_[r]sa", "cat .ssh*/config", "cat .en[v]", "tail .*"]) expect(readonlyCmd(c), c).toBe(false);
+  });
+  it("mẫu thông thường vẫn tự chạy", () => {
+    for (const c of ["cat *.md", "wc -l src/*.ts", "ls *", "ls -la .*", "head -3 docs/*.md", "find . -name '*.env'", "echo *", "grep -n foo src/*.ts"]) expect(readonlyCmd(c), c).toBe(true);
+  });
+  it("grep/rg đệ quy từ gốc dự án đọc cả .env: hỏi, trừ khi đã loại trừ hoặc giới hạn loại tệp", () => {
+    for (const c of ["grep -rn KEY .", "grep -R KEY", "grep --recursive KEY ./", "grep -rn KEY /work/proj", "rg --hidden KEY", "rg -uu KEY .", "rg -. KEY", "grep -rn --include=.env* KEY ."]) expect(readonlyCmd(c), c).toBe(false);
+    for (const c of ["grep -rn KEY src", "grep -rn --include=*.ts KEY .", "grep -rn --include '*.py' KEY .", "grep -rn --exclude=.env* KEY .", "rg KEY", "rg -n KEY src", "grep -n KEY README.md"]) expect(readonlyCmd(c), c).toBe(true);
+  });
+  it("đường dẫn nằm trong tuỳ chọn hoặc sau dấu hai chấm của git", () => {
+    for (const c of ["diff --from-file=/etc/passwd a.txt", "diff --from-file=.env a.txt", "grep -f/etc/passwd x a.txt", "git show HEAD:.env", "git show HEAD:config/id_rsa"]) expect(readonlyCmd(c), c).toBe(false);
+    for (const c of ["git show HEAD:src/a.ts", "grep --include=src/*.ts foo a.txt"]) expect(readonlyCmd(c), c).toBe(true);
+  });
+  it("chế độ Tự động cũng hỏi khi chép tệp bí mật bằng ký tự đại diện", () => {
+    expect(decide("cp .env* sao-luu", undefined, "auto")).toBe("ask");
+    expect(decide("cp src/*.ts sao-luu", undefined, "auto")).toBe("allow");
+  });
+});
+
+describe("Windows (cmd.exe): không dùng luật nháy của sh", () => {
+  const W = "C:/Users/me/proj";
+  const win = (cmd: string, mode: any = "default") => {
+    const p = new Permissions({ allow: ["bash(npm *)"], deny: ["bash(git push *)"] }, mode, W);
+    p.shell = "cmd";
+    return p.decide(bash, { command: cmd }).decision;
+  };
+  it("những gì cmd hiểu khác sh thì luôn hỏi", () => {
+    for (const c of ["echo 'x & rd /s /q src & rem '", "git diff --no-index a.txt C:/Users/me/secret.txt", "git diff --no-index a.txt C:\\Users\\me\\secret.txt", "cat ..\\..\\x", "cat %USERPROFILE%/x", "echo a^&b", "cat D:x.txt", 'echo \\" & del x & echo \\"', "npm run 'a & rd /s /q src & rem '", "sort a.txt /O b.txt"])
+      expect(win(c), c).toBe("ask");
+    expect(win("echo 'x & rd /s /q src & rem '", "plan")).toBe("deny");
+  });
+  it("lệnh thường ngày vẫn tự chạy, kể cả đường dẫn dấu \\", () => {
+    for (const c of ["git status", "git diff src\\a.ts", "cat C:\\Users\\me\\proj\\README.md", "npm test", 'git log --oneline "src"']) expect(win(c), c).toBe("allow");
+    expect(win("mkdir src\\components", "auto")).toBe("allow");
+  });
+  it("xoá cả cây bằng rd/del bị chặn như rm -rf, quy tắc deny vẫn có hiệu lực", () => {
+    for (const c of ["rd /s /q .", "rmdir /S /Q C:\\", "del /s /q *", "rd /s /q %USERPROFILE%", "rd /s /q ..", "echo 'a' & rd /q /s C:\\Users"]) expect(win(c, "bypass"), c).toBe("deny");
+    expect(win("rd /s /q dist", "bypass")).toBe("allow");
+    expect(win("echo a & git push origin main")).toBe("deny");
+  });
+});

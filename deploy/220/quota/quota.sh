@@ -22,7 +22,7 @@ set -euo pipefail
 CONF=/etc/neu-agent/quota.json
 DB=/var/lib/neu-agent/quota/usage.db
 CAPDB=/var/lib/neu-agent/quota/captures.db
-GROUPS=/var/lib/neu-agent/quota/groups.json
+GROUPS_FILE=/var/lib/neu-agent/quota/groups.json   # không đặt tên GROUPS: biến đặc biệt của bash, phép gán bị bỏ qua
 SECRET=/etc/neu-agent/diag-secret
 [ "$(id -u)" -eq 0 ] || { echo "Cần chạy bằng sudo."; exit 1; }
 [ -f "$CONF" ] || { echo "Chưa có $CONF: chạy quota/install-quota.sh trước."; exit 1; }
@@ -166,12 +166,12 @@ PY
   models) [ "${3:-}" ] || { sed -n 2,16p "$0"; exit 1; }; edit models "$2" "$3"; restart;;
   tablimit) [ "${4:-}" ] || { sed -n 2,16p "$0"; exit 1; }; edit tablimit "$2" "$3" "$4"; restart;;
   group)
-    # nhóm tuỳ tạo nằm ở $GROUPS (thư mục của neu-diag), cổng nạp lại khi tệp đổi: KHÔNG cần khởi động lại. Cùng mã ghi với trang quản trị (quota_admin.py).
+    # nhóm tuỳ tạo nằm ở $GROUPS_FILE (thư mục của neu-diag), cổng nạp lại khi tệp đổi: KHÔNG cần khởi động lại. Cùng mã ghi với trang quản trị (quota_admin.py).
     QA=/usr/local/lib/neu-agent-diag/quota_admin.py
     [ -f "$QA" ] || QA="$(cd "$(dirname "$0")/.." && pwd)/diag/quota_admin.py"
     [ -f "$QA" ] || { echo "Không thấy quota_admin.py: chạy ./diag/install-diag.sh trước."; exit 1; }
-    [ -d "$(dirname "$GROUPS")" ] || { echo "Chưa có $(dirname "$GROUPS"): chạy quota/install-quota.sh trước."; exit 1; }
-    shift; NEU_QUOTA_GROUPS="$GROUPS" python3 -I "$QA" group "$@";;
+    [ -d "$(dirname "$GROUPS_FILE")" ] || { echo "Chưa có $(dirname "$GROUPS_FILE"): chạy quota/install-quota.sh trước."; exit 1; }
+    shift; NEU_QUOTA_GROUPS="$GROUPS_FILE" python3 -I "$QA" group "$@";;
   set)   [ "${3:-}" ] || { sed -n 2,16p "$0"; exit 1; }; edit set "$2" "$3"; restart;;
   unset) [ "${2:-}" ] || { sed -n 2,16p "$0"; exit 1; }; edit unset "$2"; restart;;
   uid)   [ "${2:-}" ] || { sed -n 2,16p "$0"; exit 1; }; uid_of "$2" | cut -c1-8;;

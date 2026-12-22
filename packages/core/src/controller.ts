@@ -242,6 +242,15 @@ export class LocalController implements AgentController {
     return sess;
   }
 
+  /** Đang gọi máy chủ của tổ chức bằng phiên đăng nhập, không kèm key riêng (máy chủ tự gắn key). */
+  private serverHoldsKey(): boolean {
+    try {
+      return !!this.o.authHeaders && (this.o.authHosts ?? []).includes(new URL(this.settings.baseUrl).host) && !effectiveKey(this.settings, this.builtin).key;
+    } catch {
+      return false;
+    }
+  }
+
   private httpToolRuntime(): HttpToolRuntime | undefined {
     const base = this.o.toolsBase;
     if (!base) return undefined;
@@ -296,7 +305,14 @@ export class LocalController implements AgentController {
   }
 
   private askUser(req: PermissionRequest): Promise<PermissionResponse> {
-    return new Promise((resolve) => this.pending.set(req.id, resolve));
+    this.asking.set(req.id, req);
+    return new Promise<PermissionResponse>((resolve) => this.pending.set(req.id, resolve)).finally(() => this.asking.delete(req.id));
+  }
+  /** Nội dung các yêu cầu đang chờ người dùng trả lời (giao diện nạp lại thì hiện lại được). */
+  private asking = new Map<string, PermissionRequest>();
+
+  async currentView(): Promise<{ history: HistoryItem[]; pending: PermissionRequest[] }> {
+    return { history: messagesToHistory(this.session.main.messages, this.rawInputs), pending: [...this.asking.values()] };
   }
 
   // ---------------------------------------------------------------- AgentController
@@ -362,10 +378,12 @@ export class LocalController implements AgentController {
   async send(text: string): Promise<void> {
     if (this.tabDenied()) {
       this.fire({ type: "notice", level: "error", text: `Nhóm của bạn không được dùng tab ${PROFILES[this.o.profile ?? "code"].label}.` });
+      this.fire({ type: "send_rejected", text });
       return;
     }
     if (this.taskAbort && !this.busy) {
       this.fire({ type: "notice", level: "warn", text: "Tác vụ định kỳ đang chạy trong dự án này. Đợi xong hoặc bấm Dừng ở nút ⏰." });
+      this.fire({ type: "send_rejected", text });
       return;
     }
     if (this.busy) {
@@ -376,6 +394,7 @@ export class LocalController implements AgentController {
         return;
       }
       this.fire({ type: "notice", level: "warn", text: "Agent đang làm việc. Tin nhắn thường gửi được ngay; lệnh / hoặc ! thì đợi xong hoặc bấm Dừng (Esc)." });
+      this.fire({ type: "send_rejected", text });
       return;
     }
     this.busy = true;
@@ -403,6 +422,7 @@ export class LocalController implements AgentController {
         else await this.branchCommand();
         return;
       }
+      this.session.ctx.signal = this.abort.signal; // tín hiệu của lượt trước có thể đã bị "Dừng": /compact, !lệnh sẽ hỏng ngay
       const r = await this.session.handleInput(text);
       if (r.reset) {
         await this.newSession();
@@ -418,7 +438,9 @@ export class LocalController implements AgentController {
       if (e instanceof LlmError && e.kind === "abort") interrupted = true;
       else if (e instanceof LlmError) {
         failed = true;
-        this.fire({ type: "notice", level: "error", text: e.message, ...(e.code === "login_required" ? { action: "login" as const } : {}) });
+        // máy chủ tự gắn key sau khi đăng nhập: 401 ở đây là phiên không còn hợp lệ, người dùng không có key nào để nhập lại
+        const expired = e.status === 401 && e.code !== "login_required" && this.serverHoldsKey();
+        this.fire({ type: "notice", level: "error", text: expired ? "Phiên đăng nhập không còn hiệu lực. Hãy đăng nhập lại; nếu vẫn lỗi, báo quản trị viên." : e.message, ...(expired || e.code === "login_required" ? { action: "login" as const } : {}) });
       }
       else if (e instanceof ToolError) this.fire({ type: "notice", level: "error", text: e.message });
       else this.fire({ type: "notice", level: "error", text: "Lỗi không mong muốn: " + (e as Error).message });

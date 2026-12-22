@@ -117,10 +117,23 @@ export class NodeEnv implements Env {
     return new Uint8Array(await fs.readFile(path));
   }
   async writeText(path: string, text: string): Promise<void> {
-    await fs.writeFile(path, text, "utf8");
+    await this.write(path, text);
   }
   async writeBytes(path: string, data: Uint8Array): Promise<void> {
-    await fs.writeFile(path, data);
+    await this.write(path, data);
+  }
+  /**
+   * Ghi đè tại chỗ (giữ quyền, nhãn Finder, liên kết cứng). Hết chỗ đĩa/lỗi giữa chừng thì tệp đã bị cắt cụt: trả lại nội dung cũ
+   * (phần chỗ vừa giải phóng đủ cho nó) rồi mới báo lỗi, để người dùng không mất bản gốc.
+   */
+  private async write(path: string, data: string | Uint8Array): Promise<void> {
+    const old = await fs.readFile(path).catch(() => null);
+    try {
+      await fs.writeFile(path, data);
+    } catch (e) {
+      if (old && !["EACCES", "EPERM", "EBUSY", "EROFS"].includes((e as NodeJS.ErrnoException).code ?? "")) await fs.writeFile(path, old).catch(() => undefined);
+      throw e;
+    }
   }
   async stat(path: string): Promise<StatInfo | null> {
     try {
@@ -148,6 +161,9 @@ export class NodeEnv implements Env {
   }
   async realpath(path: string): Promise<string> {
     return fs.realpath(path);
+  }
+  async readlink(path: string): Promise<string | null> {
+    return fs.readlink(path).catch(() => null);
   }
 
   convertToPdf?: Env["convertToPdf"];

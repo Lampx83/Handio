@@ -8,8 +8,8 @@ import { loadDesignMd } from "./design-md";
 import { expandCommand, loadAgents, loadCommands, loadDirMemory, loadMemory, loadRules, loadSkills, ruleMatches, type CustomCommand, type CustomSkill, type Rule } from "./memory";
 import { Permissions, type Mode, type TargetInfo } from "./permissions";
 import { toPublic, type ProjectSettings } from "./settings";
-import { builtinTools, IGNORE_DIRS, readText, relPath, resolveSafe, ToolError, walk, type Tool, type ToolContext } from "./tools";
-import { dangerousReason, isReadonlySegment, parseCommand } from "./shell";
+import { builtinTools, IGNORE_DIRS, readText, relPath, resolveSafe, restampUndo, stampUndo, ToolError, walk, type Tool, type ToolContext, type UndoEntry } from "./tools";
+import { dangerousReason, isReadonlySegment, parseCommand, shellOf } from "./shell";
 import { listChanges, revertChanges, trackExec, type RevertResult } from "./changes";
 import { isInternalUser } from "./projects";
 import { dirname, join } from "./path";
@@ -671,7 +671,7 @@ export class Session {
     const notice = (t: string, level: "info" | "warn" | "error" = "warn") => this.emit({ type: "notice", level, text: t });
     if (!command) return void notice("Cú pháp: !lệnh  (ví dụ: !ls -la hoặc !python3 --version)") as unknown as null;
     if (!this.o.env.exec || this.o.policy?.disableBash || this.profile !== "code") return void notice("Tab này không có terminal để chạy lệnh.") as unknown as null;
-    const danger = dangerousReason(command, this.ctx.root);
+    const danger = dangerousReason(command, this.ctx.root, 0, shellOf(this.o.env));
     if (danger) return void notice("Lệnh bị chặn vì nguy hiểm: " + danger + ".", "error") as unknown as null;
     const id = nextId("u");
     this.emit({ type: "tool_start", id, name: "bash", summary: command.slice(0, 110), args: { command }, depth: 0 });
@@ -679,10 +679,12 @@ export class Session {
     let ok = true;
     try {
       this.ctx.turn = ++this.turnNo; // thay đổi do lệnh tự chạy cũng vào "Thay đổi"
-      const segs = parseCommand(command);
+      const segs = parseCommand(command, shellOf(this.o.env));
       const readonlyCmd = !!segs && segs.length > 0 && segs.every((x) => isReadonlySegment(x, this.ctx.root));
       const run = () => this.o.env.exec!(command, { cwd: this.ctx.root, timeoutMs: 120_000, signal: this.ctx.signal });
+      const before = this.ctx.undoStack.length;
       const r = readonlyCmd ? await run() : await trackExec(this.ctx, run);
+      await stampUndo(this.ctx, before);
       out = (r.output.trim() || "(không có đầu ra)").slice(-8000) + (r.timedOut ? "\n[Hết thời gian 120s, đã dừng lệnh]" : `\n[mã thoát ${r.code}]`);
       ok = r.code === 0 && !r.timedOut;
     } catch (e) {
@@ -779,23 +781,55 @@ export class Session {
     const batch = [u];
     // thay đổi do cùng một lệnh bash: hoàn tác cả nhóm (theo thứ tự ngược)
     while (u.group && this.ctx.undoStack.length && this.ctx.undoStack[this.ctx.undoStack.length - 1].group === u.group) batch.push(this.ctx.undoStack.pop()!);
+    const env = this.o.env;
+    // người dùng đã sửa tệp sau khi agent ghi: hoàn tác sẽ mất phần họ sửa → báo trước, /undo lần nữa mới làm
+    const touched: UndoEntry[] = [];
+    for (const e of batch) {
+      if (e.after === undefined) continue;
+      const st = await env.stat(await resolveSafe(this.ctx, e.path));
+      if (e.after === null ? !!st : !!st && (st.isDir || st.size !== e.after.size || st.mtimeMs !== e.after.mtimeMs)) touched.push(e);
+    }
+    if (touched.length) {
+      for (const e of batch) delete e.after;
+      this.ctx.undoStack.push(...batch.reverse());
+      const names = touched.map((e) => relPath(this.ctx, e.path));
+      return `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` và ${names.length - 5} tệp khác` : ""} đã được sửa sau khi agent ghi. Hoàn tác sẽ mất phần sửa đó; gõ /undo lần nữa nếu vẫn muốn.`;
+    }
     const rels: string[] = [];
+    const kept: string[] = [];
     for (const e of batch) {
       const rel = relPath(this.ctx, e.path);
-      rels.push(rel);
       const real = await resolveSafe(this.ctx, e.path); // luôn nằm trong thư mục dự án
-      if (e.old === null) await this.o.env.remove(real);
-      else {
-        await this.o.env.mkdirp(dirname(real)); // thư mục chứa có thể đã bị xoá (di chuyển thư mục, rm -r)
-        if (typeof e.old === "string") await this.o.env.writeText(real, e.old);
-        else await this.o.env.writeBytes(real, e.old);
-        const st = await this.o.env.stat(real);
+      if (e.old === null) {
+        // thư mục agent tạo mà nay có tệp khác bên trong (người dùng bỏ vào): giữ lại, không bao giờ xoá cả cây
+        if ((await env.stat(real))?.isDir && (await this.hasFiles(real))) {
+          kept.push(rel);
+          continue;
+        }
+        await env.remove(real);
+      } else {
+        await env.mkdirp(dirname(real)); // thư mục chứa có thể đã bị xoá (di chuyển thư mục, rm -r)
+        if (typeof e.old === "string") await env.writeText(real, e.old);
+        else await env.writeBytes(real, e.old);
+        const st = await env.stat(real);
         if (st) this.ctx.readFiles.set(real, st.mtimeMs);
       }
+      rels.push(rel);
+      await restampUndo(this.ctx, e.path);
     }
-    this.emit({ type: "files_changed", paths: rels });
-    if (batch.length > 1) return `Đã hoàn tác ${batch.length} tệp do cùng một lệnh thay đổi.`;
-    return u.old === null ? `Đã xoá file ${rels[0]} vừa tạo.` : `Đã khôi phục ${rels[0]} về trước lần sửa gần nhất.`;
+    if (rels.length) this.emit({ type: "files_changed", paths: rels });
+    const note = kept.length ? `Đã giữ lại thư mục ${kept.join(", ")} vì có tệp khác bên trong.` : "";
+    if (!rels.length) return note;
+    const done = rels.length > 1 ? `Đã hoàn tác ${rels.length} tệp do cùng một lệnh thay đổi.` : u.old === null ? `Đã xoá file ${rels[0]} vừa tạo.` : `Đã khôi phục ${rels[0]} về trước lần sửa gần nhất.`;
+    return note ? done + " " + note : done;
+  }
+
+  /** Thư mục có tệp nào không (đệ quy; bỏ qua tệp hệ điều hành tự sinh). */
+  private async hasFiles(dir: string): Promise<boolean> {
+    for (const e of await this.o.env.readdir(dir)) {
+      if (e.isDir ? await this.hasFiles(dir + "/" + e.name) : ![".DS_Store", "Thumbs.db", "desktop.ini"].includes(e.name)) return true;
+    }
+    return false;
   }
 
   // ---------------------------------------------------------------- lượt hỏi, thay đổi, quay lại
@@ -1228,8 +1262,8 @@ export class Agent {
     if (used > 0.75 * limit || limit - used - 600 - this.estimateSlack() < 3000) await this.compact("", true);
   }
 
-  private transcript(maxChars = 14000): string {
-    const lines = this.messages.map((m) => {
+  private transcript(msgs: ChatMessage[], maxChars = 14000): string {
+    const lines = msgs.map((m) => {
       if (m.role === "tool") return "[tool result] " + (m.content ?? "").slice(0, 400);
       if (m.role === "assistant") {
         const calls = (m.tool_calls ?? []).map((c) => `${c.function.name}(${c.function.arguments.slice(0, 120)})`).join("; ");
@@ -1245,10 +1279,10 @@ export class Agent {
    * Sự thật KHÔNG qua mô hình, gắn sau bản tóm tắt: mô hình nhỏ tóm tắt hay sót (Codex từng gặp: tóm tắt xong quên mình đã sửa tệp nào, quên đang làm dở).
    * Gồm: lời người dùng gần nhất (nguyên văn, như Codex giữ tin người dùng), tệp đã tạo/sửa trong phiên, danh sách việc, tiến trình nền đang chạy.
    */
-  compactFacts(): string {
+  compactFacts(msgs: ChatMessage[] = this.messages): string {
     const ctx = this.s.ctx;
     const out: string[] = [];
-    const asks = this.messages
+    const asks = msgs
       .filter((m) => m.role === "user" && typeof m.content === "string" && m.content.trim() && !isInternalUser(m.content) && !m.content.startsWith("[Tóm tắt phần hội thoại"))
       .map((m) => String(m.content).split("\n\n[Nội dung các tệp được đính kèm")[0].replace(/\s+/g, " ").trim())
       .filter(Boolean)
@@ -1264,25 +1298,47 @@ export class Agent {
     return out.length ? "\n\n[Sự thật ghi lại tự động]\n" + out.join("\n") : "";
   }
 
+  /** Yêu cầu của người dùng chưa được trả lời (ở cuối hội thoại): không đưa vào bản tóm tắt, nếu không mô hình chỉ còn thấy vài trăm ký tự đầu của đề bài. */
+  private pendingAsks(): ChatMessage[] {
+    let i = this.messages.length;
+    while (i > 0 && this.messages[i - 1].role === "user") i--;
+    const pend = this.messages.slice(i).filter((m) => typeof m.content === "string" && !isInternalUser(m.content) && !m.content.startsWith("[Tóm tắt phần hội thoại"));
+    // một mình nó đã chiếm quá nửa cửa sổ: cắt bớt phần giữa và nói rõ, để vẫn còn chỗ làm việc
+    const max = Math.floor(this.s.ctxLimit() * this.s.charsPerToken * 0.5);
+    for (const m of pend) {
+      const t = m.content as string;
+      if (t.length <= max) continue;
+      m.content = t.slice(0, Math.floor(max * 0.7)) + `\n… (đã lược ${t.length - max} ký tự ở giữa vì quá dài) …\n` + t.slice(-Math.floor(max * 0.3));
+      this.s.emit({ type: "notice", level: "warn", text: "Yêu cầu quá dài so với ngữ cảnh của mô hình nên đã bị lược phần giữa. Hãy chia nhỏ hoặc để nội dung dài trong tệp." });
+    }
+    return pend;
+  }
+
   async compact(focus = "", midturn = false): Promise<boolean> {
     if (this.messages.length < 3) return false;
+    const before = this.promptChars();
+    const pending = this.pendingAsks();
+    const old = this.messages.filter((m) => !pending.includes(m));
+    if (old.length < 2) return this.promptChars() < before; // không có gì cũ để tóm tắt
     this.s.emit({ type: "notice", level: "info", text: "Đang tóm tắt hội thoại để giải phóng ngữ cảnh…" });
-    const user = "Conversation to summarize:\n\n" + this.transcript() + (focus ? "\n\nSpecial focus: " + focus : "");
+    const user = "Conversation to summarize:\n\n" + this.transcript(old) + (focus ? "\n\nSpecial focus: " + focus : "");
     let r: ChatResult;
     try {
       r = await this.s.o.llm.chat([{ role: "system", content: SUMMARY_SYSTEM }, { role: "user", content: user }], { maxTokens: 900, temperature: 0.1, thinking: false, signal: this.s.ctx.signal });
     } catch (e) {
+      if (this.s.ctx.signal?.aborted) throw new LlmError("Đã dừng.", 0, "abort");
       this.s.emit({ type: "notice", level: "error", text: "Không tóm tắt được: " + (e as Error).message });
       return false;
     }
     this.s.track(r.usage, user.length);
-    const facts = this.compactFacts();
-    this.archived = [...this.archived, ...this.messages].slice(-ARCHIVE_MAX);
+    const facts = this.compactFacts(old);
+    this.archived = [...this.archived, ...old].slice(-ARCHIVE_MAX);
     this.messages = [
       { role: "user", content: "[Tóm tắt phần hội thoại trước đó, để tiết kiệm ngữ cảnh]\n" + (r.content.trim() || "(không có tóm tắt)") + facts },
       { role: "assistant", content: "Đã nắm bối cảnh, tôi sẽ tiếp tục từ đây." },
     ];
-    if (midturn) this.messages.push({ role: "user", content: "Hãy tiếp tục công việc đang làm dở theo bản tóm tắt ở trên." });
+    if (pending.length) this.messages.push(...pending);
+    else if (midturn) this.messages.push({ role: "user", content: "Hãy tiếp tục công việc đang làm dở theo bản tóm tắt ở trên." });
     return true;
   }
 
@@ -1603,6 +1659,7 @@ export class Agent {
 
   private async callModel(signal?: AbortSignal, noTools = false): Promise<ChatResult> {
     const s = this.s;
+    if (signal?.aborted) throw new LlmError("Đã dừng.", 0, "abort"); // bấm Dừng lúc đang tóm tắt: đừng gửi thêm yêu cầu nào
     if (!noTools && this.depth === 0 && !this.def) s.refreshGroups(this.messages);
     const tools: ToolSchema[] = noTools ? [] : s.toolsFor(this.def, this.depth).map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
     this.toolChars = JSON.stringify(tools).length;
@@ -1669,7 +1726,7 @@ export class Agent {
             budgetFix = 0;
             s.emit({ type: "notice", level: "warn", text: "Ngữ cảnh đầy, đang rút gọn rồi thử lại…" });
             this.pruneToolResults(1);
-            if (!(await this.compact("", this.messages[this.messages.length - 1]?.role === "tool"))) throw e;
+            if (!(await this.compact("", true))) throw e;
             continue;
           }
         }
@@ -1766,6 +1823,7 @@ export class Agent {
         return out;
       }
     }
+    s.perms.shell = shellOf(s.o.env); // công tắc container đổi được giữa chừng: Windows + Docker thì là sh
     const d = s.perms.decide(tool, args, target);
     if (d.decision === "deny") {
       const out = "Bị từ chối: " + d.reason;
@@ -1792,7 +1850,7 @@ export class Agent {
     const undoBefore = s.ctx.undoStack.length;
     try {
       // lệnh bash có thể ghi file: chụp trước/sau để đưa vào "Thay đổi" (bỏ qua lệnh chỉ-đọc cho nhanh)
-      const segs = name === "bash" ? parseCommand(String(args.command ?? "")) : null;
+      const segs = name === "bash" ? parseCommand(String(args.command ?? ""), shellOf(s.o.env)) : null;
       const readonlyCmd = !!segs && segs.length > 0 && segs.every((x) => isReadonlySegment(x, s.ctx.root));
       result = name === "bash" && !readonlyCmd ? await trackExec(s.ctx, () => tool.run(s.ctx, args)) : await tool.run(s.ctx, args);
     } catch (e) {
@@ -1831,6 +1889,7 @@ export class Agent {
         result += "\n[Hook PostToolUse phản hồi]\n" + hr.message;
       } else if (hr.context) result += "\n[Hook PostToolUse]\n" + hr.context;
     }
+    if (s.ctx.undoStack.length > undoBefore) await stampUndo(s.ctx, undoBefore); // sau hook: trình định dạng mã có thể vừa sửa lại tệp
     return result;
   }
 }

@@ -5,6 +5,8 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 
 ## [Chưa phát hành]
 
+## [0.9.0] - 2026-12-23
+
 ### Thêm
 - **Góp ý qua Feedback Hub (bản web, tuỳ chọn)**: khi quản trị bật, nút **Góp ý** mở hộp góp ý dùng chung của hub để đội phát triển đọc, trả lời và theo dõi. Chưa bật thì giữ nguyên hộp góp ý hiện tại; bản máy tính chưa đổi.
 - **Tab Code: agent nhìn được giao diện thật**: khi kiểm tra trang, agent có thể chụp ảnh sau khi bấm thử và xem ảnh đó (bản cài máy tính), không cần bạn chụp màn hình gửi.
@@ -18,6 +20,7 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 - **Nhóm người dùng tuỳ tạo** (quản trị viên): gán email hoặc tài khoản vào nhóm như một lớp học hay nhóm giảng viên, rồi đặt riêng cho nhóm hạn mức token/ngày, tab được dùng, mô hình được dùng và hạn mức token riêng cho từng tab. Sửa ngay trên trang quản trị *Hạn mức* (dán cả danh sách email) hoặc bằng `quota.sh group`, có hiệu lực từ yêu cầu kế tiếp. Trang này cũng hiện cấu hình theo bậc, và trang quản trị đếm số yêu cầu bị từ chối theo lý do. Chưa tạo nhóm nào thì mọi thứ như cũ.
 
 ### Thay đổi
+- **Chính sách quyền riêng tư: số liệu kỹ thuật được lưu lâu dài** để cải tiến ứng dụng và nghiên cứu của Trường, thay vì tự xoá sau 90 ngày; áp dụng cả số liệu đã thu trước đó. Số liệu này vẫn không có nội dung hội thoại, tên tệp, email hay IP. Tắt được ở Cài đặt, ô "Gửi số liệu lỗi".
 - **Trang giới thiệu, hướng dẫn, nhật ký thay đổi và quyền riêng tư có giao diện mới**: thanh trên gọn và luôn hiện khi cuộn, nút **Tải bản cài** / **Mở bản web** ngay đầu trang, mục Tải về chia theo macOS, Windows, bản web, phần bảo mật và đăng nhập tài khoản trường. Trang hướng dẫn, nhật ký thay đổi, quyền riêng tư dùng chung một khung, có mục lục bên cạnh trên màn rộng. Tự đổi sáng/tối theo máy, đọc tốt trên điện thoại.
 - **Giao diện mới, gọn và hiện đại hơn** (web và Desktop): chuyển tab Work/Code/Design dạng nút gạt có biểu tượng; thanh bên, khung trò chuyện, khối công cụ, khối mã, bảng, ô nhập và hộp thoại đồng bộ màu xanh NEU, bo góc và đổ bóng nhẹ; biểu tượng nét mảnh thay cho emoji; màn hình chào có thẻ gợi ý theo từng tab. Chế độ tối rõ hơn, viền focus dễ thấy khi dùng bàn phím, điện thoại không còn tràn thanh trên.
 - **Chỉ vào để sửa riêng tư hơn**: phần trích từ thiết kế gửi cho agent nay tự che giá trị ô nhập (kể cả mật khẩu), chữ trong ô nhập nhiều dòng, dữ liệu nhúng dài, chú thích ẩn và token/mật khẩu trong đường dẫn.
@@ -27,6 +30,21 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 - **Một lượt làm việc không còn âm thầm ăn hết hạn mức token trong ngày**: lượt dùng tới 1/4 hạn mức thì bạn được báo và agent được nhắc làm cho xong phần chính; tới một nửa thì agent dừng, tóm tắt đã làm gì, còn gì, và bạn gõ "tiếp tục" nếu muốn làm tiếp.
 
 ### Sửa
+- **Bản web mở ở hai tab không còn ghi đè mất tệp của nhau**: tab mở sau báo rõ là thay đổi ở đó sẽ không được lưu. Trình duyệt hết chỗ hoặc không đọc được dữ liệu đã lưu cũng được báo ngay, thay vì im lặng.
+- **Nạp lại cửa sổ (đăng nhập lại, đóng rồi mở) không còn mất cuộc trò chuyện đang mở**: hội thoại, việc đang chạy và yêu cầu duyệt đang chờ hiện lại đầy đủ.
+- **Mất mạng không còn làm bạn bị đăng xuất** (Desktop): chỉ khi máy chủ từ chối phiên thì mới phải đăng nhập lại.
+- **Lịch sử trò chuyện của ba tab Work, Code, Design không còn lẫn vào nhau** (Desktop): lịch sử cũ được tự chuyển sang đúng tab.
+- **`/undo` không xoá phần bạn tự sửa sau agent**: ứng dụng báo trước, gõ `/undo` lần nữa mới hoàn tác. Thư mục có tệp khác bên trong được giữ lại.
+- **Tóm tắt hội thoại dài giữ nguyên văn yêu cầu bạn vừa gửi**, và bấm **Dừng** thì dừng thật, kể cả khi đang tóm tắt.
+- **Ghi tệp không còn để lại tệp hỏng khi ổ đĩa đầy** hoặc ứng dụng bị tắt giữa chừng (Desktop).
+- **Tin gửi bị từ chối trả lại ô nhập**, không còn kẹt ở "Đang làm việc…". Bấm Esc trong hộp sửa tệp không còn dừng agent, và ứng dụng hỏi trước khi bỏ phần chưa lưu.
+- **Chặt hơn khi agent chạy lệnh**: lệnh dùng ký tự đại diện, lệnh Windows (cmd) và liên kết trỏ ra ngoài dự án nay được kiểm tra đúng như các lệnh khác trước khi chạy.
+- **Kiểm tra bản mới khi chưa đăng nhập báo đúng lý do** thay vì báo đang dùng bản mới nhất (Desktop).
+- **Bấm Dừng khi đang gửi ảnh không còn bị trừ hàng trăm nghìn token** hạn mức.
+- **Dán cả danh sách lớp vào nhóm** trên trang quản trị *Hạn mức* không còn bị từ chối vì quá dài; lệnh `quota.sh group` nay ghi đúng tệp nhóm (quản trị viên).
+- **Tìm web và tải trang không còn bị một trang quá chậm** hoặc một người dùng chiếm hết chỗ.
+- **Phiên đăng nhập hỏng luôn có nút Đăng nhập lại**: có trường hợp máy chủ từ chối phiên mà ứng dụng lại báo "Key sai hoặc chưa nhập, vào Cài đặt", trong khi người đăng nhập tài khoản trường không có key nào để nhập.
+- **Vá lỗ hổng bảo mật ở thư viện đi kèm**: bản Desktop dùng Electron 44.13.3, thư viện giải nén tệp Excel lên bản đã vá.
 - **Bản ứng dụng quá cũ giờ được báo rõ thay vì chạy lỗi âm thầm**: ứng dụng cài từ trước 0.8.21 (ví dụ bản Windows đầu tiên, đọc/sửa tệp hỏng, tốn token vô ích) khi gửi yêu cầu sẽ thấy lời nhắn "Bản ứng dụng này đã quá cũ… hãy tải bản mới" kèm địa chỉ tải. Không ảnh hưởng bản web và bản mới.
 - **Đọc nhiều tài liệu tiếng Việt dài không còn làm máy chủ từ chối giữa chừng** (rõ nhất ở tab Design): ứng dụng tính số token sát thực tế hơn, tự tóm tắt hội thoại trước khi đầy thay vì gửi đi rồi bị từ chối; nếu vẫn bị từ chối mà máy chủ cho biết số token thật thì gửi lại ngay, không phải tóm tắt.
 - **Sửa PowerPoint ít báo "không tìm thấy" hơn**: agent chép cả tiêu đề kèm gạch đầu dòng, hoặc cả một dòng bảng, vẫn sửa đúng chỗ.

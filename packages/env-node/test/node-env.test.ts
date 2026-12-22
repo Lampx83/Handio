@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { LocalController, resolveSafe, ToolError, type ToolContext } from "@neu/agent-core";
-import { JsonChatStore, JsonSettingsStore, JsonTrustStore, NodeEnv, assertPublicHost, htmlToText, isPrivateAddress } from "../src";
+import { JsonChatStore, JsonSettingsStore, JsonTrustStore, NodeEnv, assertPublicHost, htmlToText, isPrivateAddress, splitChatsByTab } from "../src";
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "neu-env-")));
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -48,6 +48,25 @@ describe("NodeEnv", () => {
     await expect(resolveSafe(ctx, "link/secret.txt")).rejects.toThrow(ToolError);
     await expect(resolveSafe(ctx, "link/new.txt")).rejects.toThrow(ToolError);
     fs.rmSync(outside, { recursive: true, force: true });
+  });
+});
+
+describe("symlink treo (đích chưa tồn tại)", () => {
+  it.skipIf(process.platform === "win32")("không ghi được ra ngoài dự án qua symlink treo; symlink treo trong dự án vẫn dùng được", async () => {
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "neu-out-")));
+    const ctx: ToolContext = { env, root: tmp, extraDirs: [], readFiles: new Map(), undoStack: [], todos: [] };
+    fs.symlinkSync(path.join(outside, ".zshenv"), path.join(tmp, "notes.md"));
+    fs.symlinkSync("../" + path.basename(outside) + "/x/y.txt", path.join(tmp, "rel.md"));
+    fs.symlinkSync("b-loop", path.join(tmp, "a-loop"));
+    fs.symlinkSync("a-loop", path.join(tmp, "b-loop"));
+    fs.symlinkSync("trong/moi.txt", path.join(tmp, "ok.md"));
+    try {
+      for (const p of ["notes.md", "rel.md", "a-loop"]) await expect(resolveSafe(ctx, p), p).rejects.toThrow(ToolError);
+      expect(await resolveSafe(ctx, "ok.md")).toBe(path.join(tmp, "trong/moi.txt"));
+    } finally {
+      for (const p of ["notes.md", "rel.md", "a-loop", "b-loop", "ok.md"]) fs.rmSync(path.join(tmp, p), { force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 });
 
@@ -365,5 +384,98 @@ describe("JsonChatStore", () => {
     const list = (await st.list("p1")).sort((a, b) => a.id.localeCompare(b.id));
     expect(list[0]).toMatchObject({ id: "c1", task: "t1" });
     expect(list[1].task).toBeUndefined();
+  });
+});
+
+describe("lịch sử trò chuyện tách theo tab", () => {
+  const chat = (id: string, updated = 1) => ({ id, title: id, updated, turns: 1, messages: [] });
+  it("chuyển thư mục cũ dùng chung: mỗi tab có bản riêng của dự án đầu tiên, dự án khác về đúng tab; xoá ở tab này không đụng tab kia", async () => {
+    const dir = path.join(tmp, "chats-split");
+    const old = new JsonChatStore(dir);
+    await old.save("default", chat("c1"));
+    await old.save("default", chat("c2"));
+    await old.save("du-an-code", chat("c3"));
+    await old.save("mo-coi", chat("c4")); // không tab nào nhận: để nguyên, không xoá
+    const owners = { work: ["default"], code: ["default", "du-an-code"], design: ["default"] };
+    await splitChatsByTab(dir, owners);
+    await splitChatsByTab(dir, owners); // chạy lại không đổi gì
+    const st = (tab: string) => new JsonChatStore(path.join(dir, tab));
+    for (const tab of ["work", "code", "design"]) expect((await st(tab).list("default")).map((c) => c.id).sort(), tab).toEqual(["c1", "c2"]);
+    expect((await st("code").list("du-an-code")).map((c) => c.id)).toEqual(["c3"]);
+    expect(fs.existsSync(path.join(dir, "default"))).toBe(false); // không để sót bản sao mà người dùng không xoá được
+    expect(fs.existsSync(path.join(dir, "mo-coi", "c4.json"))).toBe(true);
+    await st("work").remove("default", "c1");
+    expect(await st("code").load("default", "c1")).not.toBeNull();
+    await splitChatsByTab(dir, owners);
+    expect(await st("work").load("default", "c1")).toBeNull(); // đã xoá thì không sống lại
+  });
+  it("chưa có gì để chuyển thì thôi; tab đã có lịch sử riêng không bị ghi đè", async () => {
+    const dir = path.join(tmp, "chats-none");
+    await splitChatsByTab(dir, { work: ["default"] });
+    expect(fs.existsSync(dir)).toBe(false);
+    await new JsonChatStore(path.join(dir, "work")).save("default", { ...chat("c1"), title: "mới" });
+    await new JsonChatStore(dir).save("default", { ...chat("c1"), title: "cũ" });
+    await new JsonChatStore(dir).save("default", chat("c9"));
+    await splitChatsByTab(dir, { work: ["default"] });
+    const w = new JsonChatStore(path.join(dir, "work"));
+    expect((await w.load("default", "c1"))!.title).toBe("mới");
+    expect(await w.load("default", "c9")).not.toBeNull();
+  });
+});
+
+describe("ghi tệp cài đặt an toàn", () => {
+  it("nhiều lần lưu cùng lúc với đọc: không bao giờ đọc phải tệp dở, không để lại tệp tạm", async () => {
+    const dir = path.join(tmp, "st-atomic");
+    const f = path.join(dir, "settings.json");
+    const st = new JsonSettingsStore(f);
+    const big = { ...({ model: "m", allow: Array.from({ length: 20000 }, (_, i) => "npm run x" + i) } as object) } as never;
+    await st.save(big);
+    let stop = false;
+    const bad: string[] = [];
+    const reader = (async () => {
+      while (!stop) {
+        if ((await st.load()) === null) bad.push("null");
+      }
+    })();
+    for (let i = 0; i < 10; i++) await Promise.all([st.save(big), st.save(big)]);
+    stop = true;
+    await reader;
+    expect(bad).toEqual([]);
+    expect(fs.readdirSync(dir)).toEqual(["settings.json"]);
+    if (process.platform !== "win32") expect(fs.statSync(f).mode & 0o777).toBe(0o600);
+  });
+  it("tệp cài đặt hỏng: giữ một bản sao để cứu, không lặng lẽ mất", async () => {
+    const dir = path.join(tmp, "st-hong");
+    fs.mkdirSync(dir, { recursive: true });
+    const f = path.join(dir, "settings.json");
+    fs.writeFileSync(f, '{"model":"m","allow":["npm te');
+    const st = new JsonSettingsStore(f);
+    expect(await st.load()).toBeNull();
+    await st.save({ model: "moi" } as never);
+    expect(fs.readFileSync(f + ".hong", "utf8")).toContain('"npm te');
+  });
+});
+
+describe("ghi đè tệp của người dùng khi đĩa đầy", () => {
+  it("ghi thất bại giữa chừng thì trả lại nội dung cũ", async () => {
+    const dir = fs.mkdtempSync(path.join(tmp, "full-"));
+    const f = path.join(dir, "luan-van.docx");
+    fs.writeFileSync(f, "bản gốc quý giá");
+    const fsp = (await import("node:fs/promises")).default;
+    const real = fsp.writeFile;
+    let n = 0;
+    const spy = vi.spyOn(fsp, "writeFile").mockImplementation((async (...a: Parameters<typeof real>) => {
+      if (n++ === 0) {
+        fs.writeFileSync(a[0] as string, ""); // đã cắt tệp về 0 rồi mới hết chỗ
+        throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+      }
+      return real(...a);
+    }) as typeof real);
+    try {
+      await expect(new NodeEnv(dir).writeBytes(f, new Uint8Array([1, 2, 3]))).rejects.toThrow(/ENOSPC/);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fs.readFileSync(f, "utf8")).toBe("bản gốc quý giá");
   });
 });

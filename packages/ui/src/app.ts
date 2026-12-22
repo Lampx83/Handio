@@ -1,6 +1,6 @@
 import type { AgentController, DiffLine, HistoryItem, DiffPreview, Mode, PermissionRequest, PublicSettings, SessionEvent, SlashCommandInfo, Todo, UiState } from "@neu/agent-core";
 import { brandText, formatAnswers } from "@neu/agent-core";
-import { clear, h, store } from "./dom";
+import { clear, guardUnsaved, h, store } from "./dom";
 import { escapeHtml, renderMarkdown } from "./markdown";
 import { mimeOfName, splitPastedRefs, thumbDataUrl } from "./image-thumb";
 import { copyText, flashCopied } from "./copy";
@@ -213,7 +213,16 @@ class App {
     });
     this.build();
     ctl.onEvent((e) => this.onEvent(e));
-    void this.refresh(true);
+    void this.refresh(true).then(() => this.restoreView()).catch(() => undefined);
+  }
+
+  /** Cửa sổ vừa nạp lại (đăng nhập, đóng rồi mở): dựng lại cuộc trò chuyện đang mở và yêu cầu duyệt đang chờ, thay vì màn hình chào trống trong khi agent vẫn chạy. */
+  private async restoreView(): Promise<void> {
+    const v = await this.ctl.currentView?.();
+    if (!v || (!v.history.length && !v.pending.length)) return;
+    if (v.history.length) this.paintHistory(v.history);
+    this.paintBusy();
+    for (const req of v.pending) if (this.pending?.req.id !== req.id) this.addPermission(req);
   }
 
   setVisible(v: boolean): void {
@@ -385,7 +394,7 @@ class App {
     this.procs.clear();
     for (const p of this.state.processes ?? []) this.procs.set(p.id, { command: p.command, alive: p.alive, url: p.url });
     this.paintProcs();
-    if (first || !this.feedInner.children.length) this.paintWelcome();
+    if (first || !this.feedInner.querySelector(":scope > :not(.working)")) this.paintWelcome();
     void this.loadTree();
   }
 
@@ -409,13 +418,19 @@ class App {
     if (s.memoryFiles.length) this.bannerHost.append(h("div", { class: "notice", style: { padding: "6px 18px 0" } }, "Hướng dẫn dự án: " + s.memoryFiles.join(", ")));
   }
 
-  private paintWelcome(): void {
+  /** Xoá khung chat nhưng giữ dòng "Đang làm việc…": append() chèn mọi thứ TRƯỚC dòng này, mất nó thì dựng lại hội thoại đang chạy sẽ lỗi. */
+  private clearFeed(): void {
     clear(this.feedInner);
+    if (this.working) this.feedInner.append(this.working);
+  }
+
+  private paintWelcome(): void {
+    this.clearFeed();
     const st = this.state;
     const line = st.profile === "work" ? "Kéo thả tệp Word, Excel, PDF vào đây để bắt đầu."
       : st.profile === "design" ? "Gõ / để chọn mẫu: poster, landing page, slide, logo…"
         : st.capabilities.exec ? "Mô tả điều bạn muốn làm; tôi đọc, sửa mã và chạy thử." : "Mô tả điều bạn muốn làm; tôi đọc và sửa mã.";
-    this.feedInner.append(h("div", { class: "welcome" },
+    this.append(h("div", { class: "welcome" },
       h("div", { class: "welcome-hand" }, brandMark(64, true)),
       h("h2", {}, st.welcomeTitle),
       h("div", {}, line),
@@ -507,7 +522,7 @@ class App {
     this.cards.clear();
     this.lastCard = null;
     this.cur = null;
-    clear(this.feedInner);
+    this.clearFeed();
     this.stick = true;
     this.act = null;
     this.mid = [];
@@ -551,6 +566,9 @@ class App {
         this.turnFiles = [];
         this.curTool = null;
         this.paintBusy();
+        break;
+      case "send_rejected":
+        this.takeBack(e.text);
         break;
       case "text":
         if (e.depth > 0) break;
@@ -1166,6 +1184,7 @@ class App {
     }
     if (!t && !this.attached.length) return;
     const plain = t;
+    const attached = this.attached;
     if (this.attached.length) {
       // ghép tham chiếu ảnh dán vào tin gửi cho agent (agent đọc bằng read_image); người dùng thấy ảnh nhỏ, không thấy tên tệp
       const ments = this.attached.map((a) => "@" + a.ref).join(" ");
@@ -1183,19 +1202,40 @@ class App {
     this.closeMention();
     this.dropWelcome();
     this.stick = true;
-    this.append(this.userBubble(t, queued));
-    if (queued) {
-      this.paintBusy();
+    const bubble = this.userBubble(t, queued);
+    this.append(bubble);
+    this.sent = { text: t, plain, attached, bubble, queued };
+    if (!queued) this.busy = true;
+    this.paintBusy();
+    try {
       await this.ctl.send(t);
+    } catch (e) {
+      this.takeBack(t);
+      this.append(h("div", { class: "notice error" }, (e as Error).message || "Không gửi được."));
       return;
     }
-    this.busy = true;
-    this.paintBusy();
-    await this.ctl.send(t);
+    if (queued) return;
     if (/^\/memory\s*$/.test(t) && this.ctl.instructionsGet && this.ctl.instructionsSet) void openInstructions(this.ctl, this.state, () => void this.refresh());
     const st = await this.ctl.getState();
     this.state.commands = st.commands;
     this.state.todos = st.todos;
+  }
+
+  /** Tin vừa gửi, để trả lại ô nhập nếu bị từ chối. */
+  private sent: { text: string; plain: string; attached: { ref: string; thumb: string; name: string }[]; bubble: HTMLElement; queued: boolean } | null = null;
+  private takeBack(text: string): void {
+    const s = this.sent;
+    if (!s || s.text !== text) return;
+    this.sent = null;
+    s.bubble.remove();
+    if (!s.queued) this.busy = false;
+    if (!this.input.value) this.input.value = s.plain;
+    if (s.attached.length && !this.attached.length) {
+      this.attached = s.attached;
+      this.renderAttached();
+    }
+    this.autoGrow();
+    this.paintBusy();
   }
 
   private autoGrow(): void {
@@ -1289,7 +1329,7 @@ class App {
         e.preventDefault();
         this.pending.allow();
       }
-    } else if (e.key === "Escape" && this.busy && !(e.target === this.input)) this.ctl.interrupt();
+    } else if (e.key === "Escape" && this.busy && !(e.target === this.input) && !document.querySelector("dialog[open]")) this.ctl.interrupt();
   }
 
   private async cycleMode(): Promise<void> {
@@ -1542,10 +1582,14 @@ class App {
         h("button", { class: "btn sm", type: "button", onclick: () => void this.download(path) }, "Tải xuống"),
         h("button", { class: "btn sm", type: "button", onclick: () => dlg.close() }, "Đóng"));
     };
+    let dirty = (): boolean => false;
+    const mayDiscard = guardUnsaved(dlg, () => dirty());
     const paintEdit = (): void => {
       if ("error" in r) return;
       const ta = h("textarea", { class: "ed", spellcheck: "false", "aria-label": "Nội dung tệp " + path, style: { width: "100%", minHeight: "55vh", fontFamily: "var(--mono, ui-monospace, monospace)", fontSize: "13px", lineHeight: "1.5", resize: "vertical" } });
       ta.value = r.text;
+      const orig = ta.value;
+      dirty = () => ta.value !== orig;
       const err = h("div", { class: "res bad", role: "alert" });
       const save = async (): Promise<void> => {
         err.textContent = "";
@@ -1569,7 +1613,7 @@ class App {
       db.append(ta, err);
       acts.append(
         h("button", { class: "btn sm primary", type: "button", onclick: () => void save() }, "Lưu"),
-        h("button", { class: "btn sm", type: "button", onclick: () => paintView() }, "Huỷ"));
+        h("button", { class: "btn sm", type: "button", onclick: () => { if (mayDiscard()) { dirty = () => false; paintView(); } } }, "Huỷ"));
       ta.focus();
     };
     dlg.append(h("div", { class: "dh" }, h("span", { class: "mono" }, path), acts), db);

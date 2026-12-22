@@ -1,4 +1,4 @@
-import { isSensitivePath } from "./sensitive";
+import { globMayBeSensitive, isSensitivePath } from "./sensitive";
 
 /**
  * Phân tích lệnh shell ở mức đủ để ra quyết định về quyền:
@@ -12,12 +12,25 @@ export interface Segment {
   raw: string;
   /** Có ghi ra file bằng `>` / `>>` (trừ /dev/null và `2>&1`). */
   redirectsOut: boolean;
+  /** Những từ có `*`, `?`, `[` ngoài nháy: shell sẽ mở ra thành tên tệp mà ở đây không thấy được. */
+  globs?: string[];
 }
 
-export function parseCommand(cmd: string): Segment[] | null {
+/** Trình chạy lệnh: "posix" (sh/zsh, macOS, Linux, container) hay "cmd" (cmd.exe trên Windows: nháy đơn, `\\`, `^`, `%` có nghĩa khác hẳn). */
+export type ShellKind = "posix" | "cmd";
+export const shellOf = (env: { platform: string }): ShellKind => (/shell: cmd\b/i.test(env.platform) ? "cmd" : "posix");
+
+export function parseCommand(cmd: string, shell: ShellKind = "posix"): Segment[] | null {
+  if (shell === "cmd") {
+    // cmd.exe không coi ' là nháy, dùng ^ để thoát, %X% là biến, \\" khác sh: gặp những thứ này thì không đoán, luôn hỏi người dùng
+    if (/['^%\r\n]|\\"/.test(cmd)) return null;
+    cmd = cmd.replace(/\\/g, "/"); // \\ chỉ là dấu ngăn thư mục (sh thì nuốt mất, làm "..\\.." trông như một tên tệp)
+  }
   const n = cmd.length;
   const segs: Segment[] = [];
   let words: string[] = [];
+  let globs: string[] = [];
+  let isGlob = false;
   let cur = "";
   let inWord = false;
   let redirect = false;
@@ -27,14 +40,17 @@ export function parseCommand(cmd: string): Segment[] | null {
   const pushWord = () => {
     if (inWord) {
       words.push(cur);
+      if (isGlob) globs.push(cur);
+      isGlob = false;
       cur = "";
       inWord = false;
     }
   };
   const endSeg = (end: number) => {
     pushWord();
-    if (words.length || redirect) segs.push({ argv: words, raw: cmd.slice(rawStart, end).trim(), redirectsOut: redirect });
+    if (words.length || redirect) segs.push({ argv: words, raw: cmd.slice(rawStart, end).trim(), redirectsOut: redirect, ...(globs.length ? { globs } : {}) });
     words = [];
+    globs = [];
     redirect = false;
   };
 
@@ -115,6 +131,7 @@ export function parseCommand(cmd: string): Segment[] | null {
       pushWord();
       i++;
     } else {
+      if (c === "*" || c === "?" || c === "[") isGlob = true;
       cur += c;
       inWord = true;
       i++;
@@ -138,12 +155,32 @@ function isBroadTarget(t: string, root: string): boolean {
 const WRAPPERS = new Set(["env", "command", "nohup", "time", "exec", "nice", "builtin"]);
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
 
+/** cmd.exe: `rd /s`, `del /s` trên ổ đĩa, thư mục nhà, thư mục cha hay toàn bộ dự án; `format X:`. */
+function dangerousCmd(command: string, root: string): string | null {
+  if (/(^|[&|(\s])format(\.com)?\s+[a-z]:/i.test(command)) return "lệnh hệ thống nguy hiểm";
+  for (const m of command.matchAll(/(?:^|[&|(\s])(?:rd|rmdir|del|erase)\b([^&|\r\n]*)/gi)) {
+    const words = m[1].replace(/["']/g, "").replace(/\\/g, "/").split(/\s+/).filter(Boolean);
+    if (!words.some((w) => /^(\/[a-z])*\/s/i.test(w))) continue;
+    const r = root.toLowerCase();
+    const broad = (t: string): boolean => {
+      const p = t.toLowerCase();
+      return BROAD_TARGETS.has(p) || p === "*.*" || p.startsWith("..") || p.startsWith("%") || p === r || p === r + "/" || p === r + "/*" || (/^([a-z]:|\/\/)/.test(p) && !p.startsWith(r + "/"));
+    };
+    if (words.filter((w) => !/^(\/[a-z])+$/i.test(w)).some(broad)) return "xoá đệ quy ổ đĩa/thư mục nhà/toàn bộ dự án";
+  }
+  return null;
+}
+
 /** Có phải lệnh phá hoại nặng, chặn ở mọi chế độ kể cả bypass? (Không phải rào chắn tuyệt đối.) */
-export function dangerousReason(command: string, root: string, depth = 0): string | null {
+export function dangerousReason(command: string, root: string, depth = 0, shell: ShellKind = "posix"): string | null {
+  if (shell === "cmd") {
+    const d = dangerousCmd(command, root);
+    if (d) return d;
+  }
   if (/(curl|wget)\b[^\n]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/.test(command)) return "tải mã từ mạng rồi chạy thẳng";
   if (/:\(\)\s*\{/.test(command)) return "fork bomb";
   if (/\bsudo\b|\bdoas\b/.test(command)) return "dùng quyền root (sudo)";
-  const segs = parseCommand(command);
+  const segs = parseCommand(command, shell);
   if (!segs) {
     if (/\brm\s+(-\S+\s+)*\S*[/~*]/.test(command) && /-[a-zA-Z]*[rR]/.test(command)) return "xoá đệ quy không xác định được đích";
     return null;
@@ -184,24 +221,94 @@ function pathEscapes(arg: string, root: string): boolean {
   if (arg.startsWith("-") && !arg.includes("/")) return false;
   if (arg.startsWith("~")) return true;
   if (arg.split("/").includes("..")) return true;
+  if (/^[a-z]:/i.test(arg)) {
+    // ổ đĩa Windows (kể cả "D:x"): chỉ trong dự án mới được; Windows không phân biệt hoa thường
+    const [a, r] = [arg.toLowerCase(), root.toLowerCase()];
+    return !(a === r || a.startsWith(r + "/"));
+  }
   if (arg.startsWith("/") && !(arg === root || arg.startsWith(root + "/"))) return true;
   return false;
+}
+
+/** Chỉ in tên/kích thước, không đọc nội dung: `ls *` thì không lộ gì. */
+const NAMES_ONLY = new Set(["ls", "echo", "du", "tree", "stat", "file", "basename", "dirname", "find", "wc"]);
+
+/** Đoạn lệnh có thể đụng tới tệp bí mật: nêu thẳng tên, qua ký tự đại diện, trong `--tuỳ-chọn=…`, hoặc `git show HEAD:.env`. */
+function touchesSecret(s: Segment): boolean {
+  const [cmd, ...args] = s.argv;
+  if (args.some((a) => (a.startsWith("-") ? !a.startsWith("--exclude") && a.includes("=") && isSensitivePath(a.slice(a.indexOf("=") + 1)) : isSensitivePath(a)))) return true;
+  if (cmd === "git" && args.some((a) => !a.startsWith("-") && a.includes(":") && isSensitivePath(a.slice(a.indexOf(":") + 1)))) return true;
+  return !NAMES_ONLY.has(cmd) && !!s.globs?.some((g) => !g.startsWith("-") && globMayBeSensitive(g));
+}
+
+/** Đường dẫn ra ngoài dự án nằm trong tuỳ chọn: `--from-file=/etc/passwd`, `-f/etc/passwd`. */
+function optionEscapes(arg: string, root: string): boolean {
+  if (!arg.startsWith("-")) return false;
+  const eq = arg.indexOf("=");
+  if (eq > 0) return pathEscapes(arg.slice(eq + 1), root);
+  return !arg.startsWith("--") && arg.includes("/") && pathEscapes(arg.slice(arg.indexOf("/")), root);
+}
+
+const GREP_VALUE = new Set(["-A", "-B", "-C", "-m", "-e", "-f", "--include", "--exclude", "--exclude-dir", "--regexp", "--file", "--max-count", "--context", "--after-context", "--before-context"]);
+/** `grep -r` quét cả dự án thì đọc luôn .env ở gốc (công cụ `grep` có sẵn thì bỏ qua). Được nếu chỉ quét thư mục con, giới hạn loại tệp, hoặc đã loại .env. */
+function grepReadsAll(args: string[], root: string): boolean {
+  if (!args.some((a) => /^-[a-zA-Z]*[rR]/.test(a) || a === "--recursive" || a === "--dereference-recursive" || a === "recurse" || a === "--directories=recurse")) return false;
+  const includes: string[] = [];
+  const excludes: string[] = [];
+  const free: string[] = [];
+  let hasPattern = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (!a.startsWith("-")) {
+      free.push(a);
+      continue;
+    }
+    const eq = a.startsWith("--") ? a.indexOf("=") : -1;
+    const name = eq > 0 ? a.slice(0, eq) : a;
+    const value = eq > 0 ? a.slice(eq + 1) : GREP_VALUE.has(a) ? (args[++i] ?? "") : "";
+    if (name === "--include") includes.push(value);
+    if (name === "--exclude") excludes.push(value);
+    if (/^(-[a-zA-Z]*[ef]|--regexp|--file)/.test(name)) hasPattern = true;
+  }
+  const targets = hasPattern ? free : free.slice(1);
+  if (targets.length && !targets.some((t) => [".", "./", root, root + "/"].includes(t))) return false;
+  if (includes.length && includes.every((g) => !isSensitivePath(g) && !globMayBeSensitive(g))) return false;
+  return !excludes.some((g) => g === ".env*" || g === ".*" || g === ".env");
+}
+
+/** rg mặc định bỏ qua tệp ẩn; `--hidden`, `-uu` hay `-g` chỉ đích danh thì không. */
+function rgReadsSecret(args: string[]): boolean {
+  let u = 0;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--hidden") return true;
+    if (a === "--unrestricted") u++;
+    const g = /^(?:--i?glob=|-g(?=.))(.*)$/.exec(a)?.[1] ?? (/^(-g|--i?glob)$/.test(a) ? args[++i] : undefined);
+    if (g !== undefined) {
+      if (!g.startsWith("!") && (isSensitivePath(g) || globMayBeSensitive(g))) return true;
+    } else if (/^-[a-zA-Z.]+$/.test(a)) {
+      if (a.includes(".")) return true;
+      u += (a.match(/u/g) ?? []).length;
+    }
+  }
+  return u >= 2;
 }
 
 /** Đoạn lệnh có chắc chắn chỉ đọc và không đụng ra ngoài thư mục dự án? */
 export function isReadonlySegment(s: Segment, root: string): boolean {
   if (s.redirectsOut || !s.argv.length) return false;
-  if (s.argv.slice(1).some((a) => !a.startsWith("-") && isSensitivePath(a))) return false; // cat .env, grep x id_rsa…
+  if (touchesSecret(s)) return false; // cat .env, cat .env*, grep x id_rsa…
   const [cmd, ...args] = s.argv;
   const line = s.argv.join(" ");
   if (VERSION_PHRASES.some((r) => r.test(line))) return true;
-  if (args.some((a) => pathEscapes(a, root))) return false;
+  if (args.some((a) => pathEscapes(a, root) || optionEscapes(a, root))) return false;
+  if (cmd === "grep" && grepReadsAll(args, root)) return false;
   if (SIMPLE_READONLY.has(cmd)) {
     if (cmd === "tree" && args.some((a) => a === "-o" || a.startsWith("--output"))) return false;
     if (cmd === "diff" && args.some((a) => a.startsWith("--to-file") || a === "-")) return false;
     return true;
   }
-  if (cmd === "rg") return !args.some((a) => /^--(pre|pre-glob|hostname-bin|search-zip)/.test(a) || a === "-z");
+  if (cmd === "rg") return !args.some((a) => /^--(pre|pre-glob|hostname-bin|search-zip)/.test(a) || a === "-z") && !rgReadsSecret(args);
   if (cmd === "sort") return !args.some((a) => a === "-o" || a.startsWith("--output") || /^-[a-zA-Z]*o/.test(a) || a.startsWith("-T") || a.startsWith("--compress-program"));
   if (cmd === "uniq") return args.filter((a) => !a.startsWith("-")).length <= 1;
   if (cmd === "find") return !args.some((a) => /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/.test(a));
@@ -233,7 +340,7 @@ export function isRoutineSegment(s: Segment, root: string): boolean {
   if (isReadonlySegment(s, root)) return true;
   if (s.redirectsOut || !s.argv.length) return false;
   const [cmd, ...args] = s.argv;
-  if (args.some((a) => !a.startsWith("-") && isSensitivePath(a))) return false;
+  if (touchesSecret(s)) return false;
   if (args.some((a) => pathEscapes(a, root))) return false;
   if (["npm", "pnpm", "yarn"].includes(cmd)) return !!args[0] && PKG_ROUTINE.has(args[0]);
   if (cmd === "pip" || cmd === "pip3") return ["install", "list", "freeze", "show"].includes(args[0] ?? "");

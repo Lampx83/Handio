@@ -178,7 +178,7 @@ jobs:
             echo "go=0" >> "$GITHUB_OUTPUT"; exit 0
           fi
           echo "go=1" >> "$GITHUB_OUTPUT"
-      - uses: microsoft/setup-msstore-cli@v1
+      - uses: microsoft/setup-msstore-cli@3b2ec9136230357ce9abc02b9d056626fb248d3f   # v1; ghim theo commit vì bước sau có secret của Store
         if: ${{ steps.can.outputs.go == '1' }}
       - name: msstore publish
         if: ${{ steps.can.outputs.go == '1' }}
@@ -272,6 +272,17 @@ jobs:
           # shellcheck disable=SC2029  # cố ý: $SHA mở rộng phía máy khách, máy chủ nhận đúng "publish-desktop <sha>"
           ssh neu220 "publish-desktop $SHA" < desktop.tgz | tee publish.log
           grep -q "^PUBLISHED_DESKTOP " publish.log
+      - name: Gắn thẻ phiên bản (bắt buộc; thiếu thẻ thì lần gộp sau dựng lại đúng phiên bản này)
+        if: ${{ steps.server.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ steps.pack.outputs.version }}
+        run: |
+          set -euo pipefail
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VER" --jq '.[].ref')
+          if grep -qxF "refs/tags/v$VER" <<<"$tags"; then echo "Đã có thẻ v$VER."; exit 0; fi
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/v$VER" -f "sha=$GITHUB_SHA" >/dev/null || {
+            echo "::error::Máy chủ đã nhận bản $VER nhưng không gắn được thẻ. Gắn tay: git tag v$VER $GITHUB_SHA && git push origin v$VER"; exit 1; }
       - name: Trang phát hành GitHub (kèm nhật ký thay đổi)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -281,12 +292,12 @@ jobs:
           # chỉ tạo khi máy chủ đã nhận (hoặc chạy thử không đưa lên máy chủ thì tạo bản nháp)
           draft=""; [ "${{ steps.server.outcome }}" = "success" ] || draft="--draft"
           release() {
-            set -e
+            # nối bằng && : gọi trong "if ! release" thì bash bỏ qua set -e, lệnh hỏng ở giữa sẽ bị nuốt
             if gh release view "v$VER" >/dev/null 2>&1; then
-              gh release upload "v$VER" out/* --clobber
-              gh release edit "v$VER" --notes-file release-notes.md
+              gh release upload "v$VER" out/* --clobber &&
+              gh release edit "v$VER" --notes-file release-notes.md &&
               # bản nháp tạo từ lần chạy trước (chưa đưa lên được máy chủ): đã đưa lên máy chủ thành công thì công bố luôn
-              [ -n "$draft" ] || gh release edit "v$VER" --draft=false --latest
+              { [ -n "$draft" ] || gh release edit "v$VER" --draft=false --latest; }
             else
               gh release create "v$VER" out/* --target "$GITHUB_SHA" --title "NEU Agent $VER" --notes-file release-notes.md $draft
             fi

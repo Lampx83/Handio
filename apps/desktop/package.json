@@ -1,6 +1,6 @@
 {
   "name": "@neu/agent-desktop",
-  "version": "0.8.21",
+  "version": "0.9.0",
   "license": "Apache-2.0",
   "private": true,
   "description": "NEU Agent — trợ lý AI giúp học lập trình và xử lý công việc văn phòng",
@@ -21,8 +21,8 @@
     "@neu/agent-core": "*",
     "@neu/agent-env-node": "*",
     "@neu/agent-ui": "*",
-    "electron": "^44.6.0",
-    "electron-builder": "^26.15.3",
+    "electron": "^44.13.3",
+    "electron-builder": "^26.18.0",
     "jose": "^6.2.12"
   },
   "author": "NEU Agent"

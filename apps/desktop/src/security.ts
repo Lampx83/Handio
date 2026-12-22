@@ -174,6 +174,7 @@ export const IPC_VALIDATORS: Record<string, Validator> = {
   instructionsGet: (a) => a.length === 0,
   instructionsSet: (a) => a.length === 1 && str(a[0], MAX_INSTRUCTIONS),
   chatList: (a) => a.length === 0,
+  currentView: (a) => a.length === 0,
   chatOpen: (a) => a.length === 1 && idStr(a[0]),
   chatRemove: (a) => a.length === 1 && idStr(a[0]),
   // "Thay đổi"/quay lại: đường dẫn chỉ dùng để TRA trong nhật ký thay đổi của phiên, không bao giờ làm đường dẫn thật (lõi tự kiểm tra lại bằng resolveSafe)

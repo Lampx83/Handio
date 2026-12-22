@@ -1,5 +1,7 @@
 import json
+import socket
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -107,6 +109,47 @@ class Fetch(unittest.TestCase):
     def test_body_size_capped(self):
         FakeConn.script = {("a.example", "/"): (200, {"Content-Type": "text/plain"}, b"x" * (tools.MAX_BODY + 500))}
         self.assertEqual(len(self.go("http://a.example/")[2]), tools.MAX_BODY)
+
+
+class SlowSite(unittest.TestCase):
+    """Trang nhỏ giọt từng byte: mỗi lần đọc đều kịp hạn của socket, nên phải có hạn cho CẢ lần tải."""
+
+    def drip(self, head):
+        srv = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(srv.close)
+        stop = threading.Event()
+        self.addCleanup(stop.set)
+
+        def run():
+            try:
+                c, _ = srv.accept()
+                c.recv(4096)
+                c.sendall(head)
+                while not stop.wait(0.05):
+                    c.sendall(b"a")
+            except OSError:
+                pass
+        threading.Thread(target=run, daemon=True).start()
+        return srv.getsockname()[1]
+
+    def fetch(self, port):
+        def connect(host, _port, ip, tls, timeout):
+            return tools._Pinned(host, port, "127.0.0.1", False, timeout)
+        old, tools.FETCH_TOTAL = tools.FETCH_TOTAL, 0.6
+        t0 = time.monotonic()
+        try:
+            with self.assertRaises(tools.FetchError) as e:
+                tools.fetch_url("http://a.example/", resolve=resolve, connect=connect)
+        finally:
+            tools.FETCH_TOTAL = old
+        self.assertIn("không trả lời kịp", str(e.exception))
+        self.assertLess(time.monotonic() - t0, 3)
+
+    def test_dripping_body_hits_total_deadline(self):
+        self.fetch(self.drip(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2000\r\n\r\n"))
+
+    def test_dripping_headers_hit_total_deadline(self):
+        self.fetch(self.drip(b"HTTP/1.1 200 OK\r\nX-A: "))
 
 
 class Render(unittest.TestCase):
@@ -263,6 +306,36 @@ class Server(unittest.TestCase):
         finally:
             tools.SEARCH_PER_10MIN = old
             tools.LIMITER.hits.clear()
+
+    def test_one_user_cannot_hold_every_slot(self):
+        tools.LIMITER.hits.clear()
+        gate, entered = threading.Event(), threading.Semaphore(0)
+        real = tools.fetch_url
+
+        def slow(url, *a, **k):
+            entered.release()
+            gate.wait(10)
+            raise tools.FetchError("xong")
+        tools.fetch_url = slow
+        res = []
+        ts = [threading.Thread(target=lambda: res.append(self.call("/tools/fetch?url=http%3A%2F%2Fa.example%2F", user="tham@x.vn")[0])) for _ in range(tools.MAX_PER_USER)]
+        try:
+            for t in ts:
+                t.start()
+            for _ in ts:
+                self.assertTrue(entered.acquire(timeout=5))
+            st, body, h = self.call("/tools/fetch?url=http%3A%2F%2Fa.example%2F", user="tham@x.vn")
+            self.assertEqual(st, 429)
+            self.assertIn("Retry-After", h)
+            self.assertEqual(self.call("/tools/search?q=hello", user="khac@x.vn")[0], 200)
+        finally:
+            gate.set()
+            for t in ts:
+                t.join()
+            tools.fetch_url = real
+            tools.LIMITER.hits.clear()
+        self.assertEqual(res, [502] * tools.MAX_PER_USER)
+        self.assertEqual(tools.ACTIVE, {})
 
     def test_healthz_has_counts_only(self):
         st, body, _ = self.call("/healthz", user=None)

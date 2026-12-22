@@ -173,7 +173,14 @@ class Routes(unittest.TestCase):
 
     def test_validation_and_size(self):
         self.assertEqual(self.req("POST", "/share", {"v": 1, "items": []})[0], 400)
-        self.assertEqual(self.req("POST", "/share", b"{" + b"x" * (C.MAX_SHARE_BODY + 10))[0], 413)
+        # chỉ khai kích thước, không gửi thân: bộ thu từ chối ngay rồi đóng kết nối, gửi tiếp thân thì lúc được lúc vỡ (BrokenPipe)
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        self.addCleanup(c.close)
+        c.putrequest("POST", "/share")
+        for k, v in {"X-User-Email": "sv1@st.neu.edu.vn", "Content-Type": "application/json", "Content-Length": str(C.MAX_SHARE_BODY + 10)}.items():
+            c.putheader(k, v)
+        c.endheaders()
+        self.assertEqual(c.getresponse().status, 413)
         self.assertEqual(self.req("POST", "/share", b"not json")[0], 400)
 
     def test_admin_only(self):

@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { brandName, buildWorkSamples, cleanProjectName, containerImage, createMultiProject, decideContainer, dueState, ID_RE, LocalController, newId, parsePolicy, sanitizeImage, sanitizePorts, uniqueProjectName, PROFILE_ORDER, SAMPLE_DESIGN, SAMPLE_PROJECT, type ContainerSettings, type DockerProbe, type Policy, type Profile, type RawPack, type ProjectHost, type ProjectInfo, type ProjectsState, type SandboxStatus, type ScheduledTask, type SessionEvent, type TaskLock, type CacheInfo, type CacheScope, type ImagePullState } from "@neu/agent-core";
-import { cacheTargets, cacheVolumeName, cleanupContainers, cleanupContainersSync, containersStarted, findDocker, knownCacheVolumes, listCacheVolumes, pullImage, removeCacheVolumes, summarizeCache, JsonChatStore, JsonSettingsStore, JsonTrustStore, NodeEnv, probeDocker, readPackDirs, type ContainerChoice, type KeyCodec } from "@neu/agent-env-node";
+import { cacheTargets, cacheVolumeName, cleanupContainers, cleanupContainersSync, containersStarted, findDocker, knownCacheVolumes, listCacheVolumes, pullImage, removeCacheVolumes, summarizeCache, JsonChatStore, JsonSettingsStore, JsonTrustStore, NodeEnv, probeDocker, readPackDirs, splitChatsByTab, writeFileAtomic, type ContainerChoice, type KeyCodec } from "@neu/agent-env-node";
 import { Auth, type AuthConfig } from "./auth";
 import { applyPatch, atLoginSupported, authNotice, closeAction, DEFAULT_PREFS, hasActiveTasks, HIDDEN_ARG, keepEffective, loginItemFor, readPrefs, startHidden, trayMenu, type BackgroundPrefs } from "./background";
 import { dropPristineSamples } from "./samples";
@@ -171,7 +171,18 @@ interface Registry {
   active: string;
   projects: ProjectInfo[];
 }
-const chatStore = () => new JsonChatStore(path.join(userData(), "chats"));
+// lịch sử của từng tab nằm riêng: dự án đầu tiên của tab nào cũng mang mã "default" (bản cũ để chung, xem splitChatsByTab)
+const chatsDir = () => path.join(userData(), "chats");
+const chatStore = (profile: Profile) => new JsonChatStore(path.join(chatsDir(), profile));
+/** Chuyển lịch sử của bản cũ về đúng tab (một lần). Danh sách dự án chưa có hoặc hỏng thì coi như tab đó chỉ có dự án đầu tiên. */
+async function migrateChats(): Promise<void> {
+  const owners: Record<string, string[]> = {};
+  for (const p of PROFILES_LIST) {
+    const r = await fs.readFile(path.join(userData(), `projects-${p}.json`), "utf8").then((t) => JSON.parse(t) as Registry).catch(() => null);
+    owners[p] = Array.isArray(r?.projects) ? r.projects.map((x) => String(x?.id)) : ["default"];
+  }
+  await splitChatsByTab(chatsDir(), owners);
+}
 // Thu nhỏ ảnh cho công cụ read_image (đọc ảnh/OCR bằng mô hình): nativeImage của Electron, chỉ xử lý trong bộ nhớ
 const shrinkImage: NonNullable<NodeEnv["shrinkImage"]> = async (bytes, _mime, o) => {
   try {
@@ -288,8 +299,7 @@ function projectsParent(profile: Profile): string {
 function desktopHost(profile: Profile): ProjectHost & { activePath(): Promise<string | undefined> } {
   const file = path.join(userData(), `projects-${profile}.json`);
   const write = async (r: Registry): Promise<void> => {
-    await fs.mkdir(userData(), { recursive: true });
-    await fs.writeFile(file, JSON.stringify(r, null, 2), { mode: 0o600 });
+    await writeFileAtomic(file, JSON.stringify(r, null, 2));
   };
   const read = async (): Promise<Registry> => {
     try {
@@ -475,7 +485,7 @@ async function buildController(profile: Profile): Promise<LocalController> {
     packs: loadPacks,
     toolsBase: __DEFAULT_BASE_URL__.replace(/\/vllm\/v1\/?$/, "/"),
     projects: host,
-    chats: chatStore(),
+    chats: chatStore(profile),
     renderDesign: profile === "design" ? renderDesign : undefined,
     // xuất PDF/PNG: hỏi lưu vào thư mục nào (đóng hộp thoại = lưu vào thư mục mặc định cạnh tệp thiết kế). Nhớ thư mục vừa chọn cho lần sau.
     pickSavePath: profile === "design" && !SMOKE ? async ({ defaultPath, format }) => {
@@ -801,8 +811,7 @@ async function saveUpdatePrefs(patch: { dismissed?: string; auto?: boolean }): P
   } catch {
     /* chưa có */
   }
-  await fs.mkdir(userData(), { recursive: true });
-  await fs.writeFile(file, JSON.stringify({ ...cur, ...patch }), { mode: 0o600 });
+  await writeFileAtomic(file, JSON.stringify({ ...cur, ...patch }));
 }
 
 /** Menu "Kiểm tra bản cập nhật…": người dùng chủ động, nên hiện cả bản từng chọn "Để sau" và báo rõ khi đã mới nhất. */
@@ -813,6 +822,7 @@ async function manualUpdateCheck(): Promise<void> {
   }
   const st = await updater.check(true);
   if (st.phase === "idle") await dialog.showMessageBox({ type: "info", message: "Bạn đang dùng bản mới nhất", detail: `${brandName()} ${st.current}.` });
+  else if (st.phase === "ready") await dialog.showMessageBox({ type: "info", message: `Đã tải xong ${brandName()} ${st.latest}`, detail: st.auto ? "Bản mới sẽ được cài khi bạn đóng ứng dụng." : "Bấm “Cài đặt và khởi động lại” ở thanh thông báo để cài." });
   else if (st.phase === "error") await dialog.showMessageBox({ type: "warning", message: "Kiểm tra bản cập nhật", detail: st.error ?? "Không kiểm tra được." });
 }
 
@@ -1052,11 +1062,13 @@ app.whenReady().then(async () => {
     auth.onChange((s) => {
       win?.webContents.send("neu:auth-changed", s);
       if (lastSigned !== undefined && s.signedIn !== lastSigned) win?.webContents.reload();
+      if (s.signedIn && !lastSigned) void updater?.check(); // lần kiểm tra lúc mở máy đã bỏ qua vì chưa đăng nhập
       lastSigned = s.signedIn;
     });
     await auth.init();
   }
   registerIpc();
+  await migrateChats().catch(() => undefined);
   for (const p of PROFILES_LIST) controllers.set(p, await buildController(p));
   buildMenu();
   await loadBackgroundPrefs();

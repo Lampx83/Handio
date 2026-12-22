@@ -1,7 +1,7 @@
 import { diffLines, diffStats, type DiffLine } from "./diff";
 import { dirname, isInside } from "./path";
 import { isSensitivePath } from "./sensitive";
-import { relPath, resolveSafe, walk, type ToolContext, type UndoEntry } from "./tools";
+import { relPath, resolveSafe, restampUndo, walk, type ToolContext, type UndoEntry } from "./tools";
 
 // "Thay đổi" = so sánh nội dung hiện tại với nội dung gốc (trước lần sửa đầu tiên của agent trong cuộc trò chuyện).
 // Nguồn dữ liệu là nhật ký ctx.undoStack (đã dùng cho /undo): mỗi lần ghi file của agent đẩy vào đó nội dung cũ.
@@ -160,6 +160,7 @@ export async function revertChanges(ctx: ToolContext, opts: { rel?: string; from
   // bỏ khỏi nhật ký những mục đã hoàn tác (đúng phạm vi đã chọn)
   const from = opts.fromTurn ?? 0;
   for (let i = ctx.undoStack.length - 1; i >= 0; i--) if (done.has(ctx.undoStack[i].path) && (ctx.undoStack[i].turn ?? 0) >= from) ctx.undoStack.splice(i, 1);
+  for (const p of done) await restampUndo(ctx, p);
   return res;
 }
 

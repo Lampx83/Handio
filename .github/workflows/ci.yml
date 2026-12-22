@@ -61,6 +61,12 @@ jobs:
       - name: Kiểm thử
         working-directory: deploy/220/diag
         run: python3 -W ignore -m unittest discover -s . -p 'test_*.py'
+      - name: Kiểm thử cổng hạn mức
+        working-directory: deploy/220/quota
+        run: python3 -W ignore -m unittest discover -s . -p 'test_*.py'
+      - name: Kiểm thử công cụ web (tìm kiếm, tải trang)
+        working-directory: deploy/220/tools
+        run: python3 -W ignore -m unittest discover -s . -p 'test_*.py'
       - name: Kiểm thử sao lưu dữ liệu (gpg có sẵn; cài thêm age để thử cả hai)
         working-directory: deploy/220/backup
         run: |

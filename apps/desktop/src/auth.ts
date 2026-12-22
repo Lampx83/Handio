@@ -66,6 +66,8 @@ const b64u = (b: Buffer): string => b.toString("base64url");
 const REFRESH_MARGIN = 120; // làm mới token khi còn dưới 2 phút
 
 export class AuthError extends Error {}
+/** Nhà cấp từ chối hẳn phiên/tài khoản này (khác với chỉ là mất mạng): lúc đó mới đăng xuất. */
+class SessionRejected extends AuthError {}
 
 export function emailAllowed(email: string, domains: string[]): boolean {
   const e = email.trim().toLowerCase();
@@ -77,7 +79,7 @@ export class Auth {
   private session: Session | null = null;
   private disc: Discovery | null = null;
   private jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
-  private refreshing: Promise<boolean> | null = null;
+  private refreshing: Promise<"ok" | "offline" | "rejected"> | null = null;
   private listeners = new Set<(s: AuthStatus) => void>();
   private now: () => number;
   /** Độ lệch giữa đồng hồ máy chủ và đồng hồ máy này (ms), lấy từ tiêu đề Date của phản hồi: máy người dùng chạy sai giờ vẫn đăng nhập được. */
@@ -139,7 +141,7 @@ export class Auth {
     const { payload } = await jwtVerify(idToken, this.jwks!, { issuer: this.disc!.issuer, audience: this.cfg.clientId, algorithms: ["RS256"], currentDate: new Date(this.serverNow()), clockTolerance: 60 });
     if (nonce !== undefined && payload.nonce !== nonce) throw new AuthError("Phiên đăng nhập không khớp (nonce).");
     const email = String(payload.preferred_username ?? payload.email ?? "").toLowerCase();
-    if (!emailAllowed(email, this.cfg.domains)) throw new AuthError("Tài khoản này không thuộc miền được phép (" + this.cfg.domains.map((d) => "@" + d).join(", ") + ").");
+    if (!emailAllowed(email, this.cfg.domains)) throw new SessionRejected("Tài khoản này không thuộc miền được phép (" + this.cfg.domains.map((d) => "@" + d).join(", ") + ").");
     return { email, name: typeof payload.name === "string" ? payload.name : undefined, exp: Number(payload.exp) };
   }
 
@@ -156,7 +158,7 @@ export class Auth {
         this.session = s; // phiên tên + mật khẩu còn hạn
       } else if (s && !s.cookie && typeof s.idToken === "string" && typeof s.email === "string" && emailAllowed(s.email, this.cfg.domains)) {
         this.session = s;
-        if (this.remaining(s) < REFRESH_MARGIN && !(await this.refresh())) this.session = null;
+        if (this.remaining(s) < REFRESH_MARGIN && (await this.refresh()) === "rejected") this.session = null;
       }
     } catch {
       this.session = null;
@@ -220,24 +222,27 @@ export class Auth {
     const r = await this.deps.fetch(d.token_endpoint, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" }, body, redirect: "error" });
     this.calibrate(r);
     const j = (await r.json().catch(() => ({}))) as { id_token?: string; refresh_token?: string; error?: string; error_description?: string };
-    if (!r.ok || !j.id_token) throw new AuthError(j.error === "invalid_grant" ? "Phiên đăng nhập đã hết hạn." : "Máy chủ đăng nhập từ chối (" + (j.error ?? r.status) + ").");
+    // 4xx kèm mã lỗi OAuth = nhà cấp từ chối phiên này; còn lại (5xx, trang của mạng có cổng chặn…) chỉ là chưa liên lạc được
+    const refused = r.status >= 400 && r.status < 500 && !!j.error && j.error !== "temporarily_unavailable";
+    if (!r.ok || !j.id_token) throw new (refused ? SessionRejected : AuthError)(j.error === "invalid_grant" ? "Phiên đăng nhập đã hết hạn." : "Máy chủ đăng nhập từ chối (" + (j.error ?? r.status) + ").");
     return { id_token: j.id_token, refresh_token: j.refresh_token };
   }
 
-  /** Làm mới id_token bằng refresh_token. Trả false (và đăng xuất) nếu không làm mới được. */
-  private refresh(): Promise<boolean> {
+  /** Làm mới id_token bằng refresh_token. "offline": chưa liên lạc được với nhà cấp, phiên vẫn giữ nguyên; "rejected": phiên không còn dùng được. */
+  private refresh(): Promise<"ok" | "offline" | "rejected"> {
     if (this.refreshing) return this.refreshing;
     this.refreshing = (async () => {
       const s = this.session;
-      if (!s?.refreshToken) return false;
+      if (!s?.refreshToken) return "rejected" as const;
       try {
         const tok = await this.tokenRequest({ grant_type: "refresh_token", refresh_token: s.refreshToken });
         const v = await this.verify(tok.id_token);
+        if (this.session !== s) return this.session ? ("ok" as const) : ("rejected" as const); // đã đăng xuất/đăng nhập lại trong lúc chờ
         this.session = { email: v.email, name: v.name ?? s.name, idToken: tok.id_token, refreshToken: tok.refresh_token ?? s.refreshToken, exp: v.exp };
         await this.persist();
-        return true;
-      } catch {
-        return false;
+        return "ok" as const;
+      } catch (e) {
+        return e instanceof SessionRejected || /^ERR_JW[TS]_/.test((e as { code?: string }).code ?? "") ? ("rejected" as const) : ("offline" as const);
       }
     })().finally(() => {
       this.refreshing = null;
@@ -308,10 +313,13 @@ export class Auth {
   async getBearer(): Promise<string | null> {
     if (!this.session || this.session.cookie) return null;
     if (this.remaining(this.session) < REFRESH_MARGIN) {
-      if (!(await this.refresh())) {
+      const r = await this.refresh();
+      if (r === "rejected") {
         await this.logout();
         return null;
       }
+      // mất mạng: không đăng xuất (mất phiên đã ghi nhớ chỉ vì Wi-Fi chập chờn); token cũ còn hạn thì dùng tiếp
+      if (r === "offline") return this.session && this.remaining(this.session) > 30 ? this.session.idToken : null;
     }
     return this.session?.idToken ?? null;
   }
