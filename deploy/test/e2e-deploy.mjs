@@ -46,7 +46,8 @@ const http = (p, extra = "") => ex(`curl -s -m 5 -o /dev/null -w '%{http_code}' 
 const STUB_DIAG = `import http.server
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200); self.send_header('Content-Type','application/json'); self.end_headers(); self.wfile.write(b'{"ok":true}')
+        import os
+        self.send_response(200); self.send_header('Content-Type','application/json'); self.end_headers(); self.wfile.write(b'{"ok":false}' if os.path.exists('/tmp/benh') else b'{"ok":true}')
     def log_message(self,*a): pass
 http.server.HTTPServer(('127.0.0.1',4190),H).serve_forever()`;
 
@@ -168,6 +169,21 @@ try {
     if (!r.ok) { check(`triển khai v${i}`, false, r.out); break; }
     sh("sleep", ["1"]);
   }
+  // chẩn đoán lên bản mới rồi kiểm tra cuối mới báo hỏng: chẩn đoán cũng phải quay về bản trước
+  {
+    const diag = path.join(stage, "diag");
+    fs.mkdirSync(diag);
+    const mkDiag = (v, after) => fs.writeFileSync(path.join(diag, "install-diag.sh"), `#!/bin/bash\necho ${v} > /tmp/diag-ver\n${after}\n`);
+    mkDiag("D1", "rm -f /tmp/benh");
+    const ok1 = deployCmd(bundle("bd1.tgz"));
+    sh("sleep", ["1"]);
+    const at = cur();
+    mkDiag("D2", "touch /tmp/benh");
+    const bad2 = deployCmd(bundle("bd2.tgz"));
+    check("kiểm tra cuối báo hỏng sau khi chẩn đoán đã lên bản mới: chẩn đoán về bản trước", ok1.ok && !bad2.ok && /healthz không báo ok/.test(bad2.out) && ex("cat /tmp/diag-ver").out === "D1" && cur() === at && http("/agent/index.html") === "302", bad2.out.split("\n").slice(-4).join(" | "));
+    fs.rmSync(diag, { recursive: true });
+    sh("sleep", ["1"]);
+  }
   check("giữ 5 bản mới nhất (+ current/previous được ghim, không bị xoá dù cũ)", Number(ex("ls /opt/neu-agent-deploy/releases | wc -l").out) <= 7 && ex("test -d $(readlink /opt/neu-agent-deploy/current) && test -d $(readlink /opt/neu-agent-deploy/previous)").ok, ex("ls /opt/neu-agent-deploy/releases | wc -l").out);
 
   // ================================================================ phát hành bản cài Desktop (publish-desktop)
@@ -202,6 +218,9 @@ try {
     pubCode("/agent/download/latest/NEU-Agent-win-x64.exe") === "200" && pubCode("/agent/download/latest/SHA256SUMS.txt") === "200" && pubCode("/agent/download/latest/NEU-Agent-win-x64.exe", "-X POST") === "403");
   check("nginx: latest.json, SHA256SUMS chung, bản cài theo phiên bản vẫn phải đăng nhập (kể cả đi vòng qua latest/../)",
     pubCode("/agent/download/latest.json") === "302" && pubCode("/agent/download/SHA256SUMS.txt") === "302" && pubCode("/agent/download/NEU-Agent-9.3.0-win-x64.exe") === "302" && pubCode("/agent/download/latest/../latest.json") === "302" && pubCode("/agent/download/latest/") === "403");
+  const again = mkDesktop("9.3.0");
+  const same = pubCmd(again);
+  check("cùng phiên bản 9.3.0 nhưng nội dung khác: bị từ chối", !same.ok && /đã phát hành với nội dung khác/.test(same.out) && dl("sha256sum -c SHA256SUMS.txt >/dev/null && echo OK") === "OK", same.out.split("\n").slice(-2).join(" | "));
   const keepSums = dl("sha256sum latest.json SHA256SUMS.txt NEU-Agent-9.3.0-mac-arm64.dmg");
   const rejectDesk = (name, dir, re) => { const r = pubCmd(dir); check(name, !r.ok && re.test(r.out) && dl("sha256sum latest.json SHA256SUMS.txt NEU-Agent-9.3.0-mac-arm64.dmg") === keepSums && dl("ls .tmp.* 2>/dev/null | wc -l") === "0", r.out.split("\n").slice(-2).join(" | ")); };
   rejectDesk("hạ phiên bản (9.0.0 < 9.3.0) bị từ chối, trang tải không đổi", mkDesktop("9.0.0"), /Không hạ phiên bản/);

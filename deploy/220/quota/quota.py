@@ -751,6 +751,22 @@ def tokens_of(usage):
     return None
 
 
+IMAGE_TOKENS = 1500   # ước lượng cho một ảnh; mô hình tính theo ô ảnh, không theo độ dài base64
+
+
+def estimate_prompt(req, raw):
+    """Token đầu vào ước lượng khi mô hình không trả usage (người dùng bấm Dừng). Ảnh nhúng base64 tính mức cố định: chia độ dài cho 3 thì một ảnh 2 MB thành ~600.000 token."""
+    n = size = 0
+    for m in req.get("messages") if isinstance(req.get("messages"), list) else []:
+        parts = m.get("content") if isinstance(m, dict) else None
+        for p in parts if isinstance(parts, list) else []:
+            img = p.get("image_url") if isinstance(p, dict) else None
+            url = img.get("url") if isinstance(img, dict) else None
+            if isinstance(url, str) and url.startswith("data:image/"):
+                n, size = n + 1, size + len(url)
+    return max(len(raw) - size, 0) // 3 + n * IMAGE_TOKENS
+
+
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade", "content-length", "server", "date"}
 FORWARD_REQ = ("content-type", "accept", "x-ollama-seckey", "x-user-email", "x-real-ip", "x-forwarded-for", "x-forwarded-proto")
 
@@ -767,6 +783,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def _local(self):
         return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    started = False   # đã gửi dòng trạng thái chưa
+
+    def send_response(self, code, message=None):
+        self.started = True
+        super().send_response(code, message)
+
+    def _guard(self, fn):
+        """Lỗi ngoài dự kiến phải thành 500 JSON. Đóng kết nối mà không trả lời thì nginx coi là cổng chết và chuyển THẲNG tới Kong, tức là bỏ qua hạn mức."""
+        try:
+            fn()
+        except Exception as e:
+            print("cổng hạn mức: lỗi " + type(e).__name__, file=sys.stderr, flush=True)   # chỉ tên lỗi, không nội dung
+            if self.started:
+                self.close_connection = True
+            else:
+                self._json(500, {"error": "internal", "message": "Cổng hạn mức gặp lỗi khi xử lý yêu cầu này."})
 
     def _json(self, code, obj, extra=None):
         body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -785,6 +818,12 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- GET
     def do_GET(self):
+        self._guard(self._get)
+
+    def do_POST(self):
+        self._guard(self._chat)
+
+    def _get(self):
         c = self.ctx
         p = self.path.split("?", 1)[0]
         if not self._local():
@@ -845,7 +884,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     # -- POST chat
-    def do_POST(self):
+    def _chat(self):
         c = self.ctx
         if self.path.split("?", 1)[0] != CHAT_PATH or not self._local():
             return self._json(404, {"ok": False})
@@ -863,7 +902,7 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(raw.decode("utf-8"))
             if not isinstance(req, dict):
                 raise ValueError
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, RecursionError):   # RecursionError: JSON lồng quá sâu
             return self._json(400, {"error": "json"})
 
         own = self.headers.get("X-Neu-Own-Key") == "1"
@@ -930,7 +969,10 @@ class Handler(BaseHTTPRequestHandler):
             so = req.get("stream_options") if isinstance(req.get("stream_options"), dict) else {}
             so["include_usage"] = True
             req["stream_options"] = so
-        body = json.dumps(req, ensure_ascii=False).encode("utf-8")
+        try:
+            body = json.dumps(req, ensure_ascii=False).encode("utf-8")
+        except UnicodeEncodeError:   # nửa ký tự emoji ("\\ud83d") do cắt chuỗi: JSON cho phép, UTF-8 thì không
+            body = json.dumps(req).encode("ascii")
         headers = {k: v for k in FORWARD_REQ for v in [self.headers.get(k)] if v}
         headers["Content-Length"] = str(len(body))
         host, port = c.upstream
@@ -989,7 +1031,7 @@ class Handler(BaseHTTPRequestHandler):
         t = tokens_of(sniff.usage)
         est = False
         if t is None:  # không có usage (ngắt giữa chừng hoặc mô hình không trả): ước lượng từ kích thước, đánh dấu
-            t, est = (len(raw) // 3, sniff.out_chars // 3), True
+            t, est = (estimate_prompt(req, raw), sniff.out_chars // 3), True
         c.store.add(day, uid, q["tier"], limit, t[0], t[1], est, 0 if est else cached_of(sniff.usage), q["extra"])
         if tab:   # token theo tab (để áp hạn mức riêng từng tab); chỉ tên tab trong danh sách cố định
             c.store.add_tab(day, uid, tab, t[0] + t[1])

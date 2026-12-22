@@ -84,6 +84,7 @@ apply() { # $1 = thư mục bản (root-owned); $2 = thư mục bản đang ch�
   if [ "$nd" != "$od" ] && [ -f "$d/diag/install-diag.sh" ]; then
     echo "== chẩn đoán + quản lý tài khoản: diag/install-diag.sh (có thay đổi)"
     (cd "$d" && bash ./diag/install-diag.sh) || return 1
+    DIAG_APPLIED=1
   else
     echo "== chẩn đoán + quản lý tài khoản: không đổi, bỏ qua"
   fi
@@ -93,11 +94,19 @@ apply() { # $1 = thư mục bản (root-owned); $2 = thư mục bản đang ch�
   nt=$(group_hash "$d" tools); ot=none; [ -n "$old" ] && ot=$(group_hash "$old" tools)
   if [ "$nt" != "$ot" ] && [ -f "$d/tools/install-tools.sh" ] && command -v docker >/dev/null 2>&1; then
     echo "== công cụ web: tools/install-tools.sh (có thay đổi)"
+    TOOLS_APPLIED=1
     (cd "$d" && bash ./tools/install-tools.sh) || echo "!! CẢNH BÁO: cài công cụ web THẤT BẠI (đã tự khôi phục). Web và nginx vẫn chạy; tìm web tạm không dùng được. Xem nhật ký ở trên."
   else
     echo "== công cụ web: không đổi (hoặc máy chưa có Docker), bỏ qua"
   fi
-  local hz; hz=$(curl -s --max-time 10 -H "Host: ai.neu.edu.vn" http://127.0.0.1/agent/healthz || true)
+  # /agent/healthz đọc kết quả của lần đo gần nhất (vài phút một lần): đo lại NGAY, nếu không thì đang chấm điểm bản CŨ. Lỗi thoáng qua: thử thêm một lần.
+  local hz i
+  for i in 1 2; do
+    systemctl start neu-agent-healthz.service >/dev/null 2>&1 || true
+    hz=$(curl -s --max-time 10 -H "Host: ai.neu.edu.vn" http://127.0.0.1/agent/healthz || true)
+    case "$hz" in '{"ok":true}'*) break;; esac
+    [ "$i" = 2 ] || sleep 5
+  done
   echo "== kiểm tra cuối: /agent/healthz=$hz"
   case "$hz" in '{"ok":true}'*) ;; *) echo "healthz không báo ok"; return 1;; esac
 }
@@ -143,6 +152,13 @@ PY
   (cd "$d" && sha256sum -c SHA256SUMS.txt >/dev/null 2>&1) || { echo "SHA256SUMS.txt không khớp tệp trong gói."; return 1; }
   pub=$(published_version)
   if [ -n "$pub" ] && [ "$(printf '%s\n%s\n' "$pub" "$ver" | sort -V | tail -1)" != "$ver" ]; then echo "Không hạ phiên bản: đang phát hành $pub, gói là $ver."; return 1; fi
+  # cùng phiên bản mà KHÁC nội dung: máy đã cài sẽ không bao giờ thấy bản mới, và mã băm đã công bố đổi âm thầm. Gửi lại đúng gói cũ thì được.
+  if [ "$pub" = "$ver" ] && ! python3 - "$d/latest.json" "$DLROOT/latest.json" <<'PY'
+import json, sys
+a, b = ({n: m.get("sha256") for n, m in (json.load(open(p, encoding="utf-8")).get("files") or {}).items()} for p in sys.argv[1:3])
+sys.exit(0 if a == b else 1)
+PY
+  then echo "Phiên bản $ver đã phát hành với nội dung khác. Tăng phiên bản (npm run version:bump) rồi phát hành lại."; return 1; fi
   echo "Phát hành Desktop $ver (hiện có: ${pub:-chưa có})."
   install -d -m 0755 "$DLROOT"
   rm -f "$DLROOT"/.tmp.* "$DLROOT"/.latest.new "$DLROOT"/.SHA256SUMS.new   # dọn dấu vết của lần phát hành dở dang (nếu có)
@@ -210,7 +226,7 @@ for f in install.sh web.tar.gz neu-agent.http.conf neu-agent.server.conf neu-age
   [ -f "$D/$f" ] || { hist deploy REJECT "$ID"; rm -rf "$D"; echo "Gói thiếu $f. Bị từ chối."; exit 1; }
 done
 
-OLD=$(current)
+OLD=$(current); DIAG_APPLIED=0; TOOLS_APPLIED=0
 if apply "$D" "$OLD"; then
   [ -n "$OLD" ] && ln -sfn "$OLD" "$BASE/previous"
   ln -sfn "$D" "$BASE/current"
@@ -222,6 +238,13 @@ else
   if [ -n "$OLD" ] && [ -d "$OLD" ]; then
     echo "!! Đưa nginx + web về bản đang chạy trước đó ($OLD)…"
     (cd "$OLD" && bash ./install.sh >/dev/null 2>&1) && echo "Đã đưa về bản trước." || echo "KHÔNG đưa về được tự động: cần kiểm tra tay."
+    # dịch vụ đã lên bản mới trước khi bước sau hỏng: cũng phải về bản cũ (nếu không, lần triển khai sau thấy "không đổi" và giữ mã hỏng mãi)
+    if [ "$DIAG_APPLIED" = 1 ] && [ -f "$OLD/diag/install-diag.sh" ]; then
+      (cd "$OLD" && bash ./diag/install-diag.sh >/dev/null 2>&1) && echo "Đã đưa chẩn đoán + quản lý tài khoản về bản trước." || echo "KHÔNG đưa chẩn đoán về được tự động: cần kiểm tra tay."
+    fi
+    if [ "$TOOLS_APPLIED" = 1 ] && [ -f "$OLD/tools/install-tools.sh" ]; then
+      (cd "$OLD" && bash ./tools/install-tools.sh >/dev/null 2>&1) && echo "Đã đưa công cụ web về bản trước." || echo "KHÔNG đưa công cụ web về được tự động: cần kiểm tra tay."
+    fi
   fi
   hist deploy FAIL "$ID"
   rm -rf "$D"

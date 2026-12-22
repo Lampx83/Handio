@@ -122,6 +122,8 @@ try {
   check("trang giới thiệu ở /agent/ không bị lưu đệm và có CSP chặt", /no-store/.test(r1.headers["cache-control"] ?? "") && /default-src 'none'/.test(r1.headers["content-security-policy"] ?? ""));
   const r1b = await req("/agent/index.html");
   check("chưa đăng nhập: tệp khác của ứng dụng (/agent/index.html) vẫn chuyển tới đăng nhập (302)", r1b.status === 302 && r1b.headers.location.startsWith("/agent/oauth2/sign_in"), r1b.headers.location);
+  const inj = await req("/agent/x%0d%0aX-Chen:%201%0d%0aSet-Cookie:%20a=b");
+  check("đường dẫn có %0d%0a không chèn được header vào phản hồi chuyển tới đăng nhập", inj.status === 302 && !("x-chen" in inj.headers) && !/a=b/.test(String(inj.headers["set-cookie"] ?? "")) && /%0d%0a/i.test(inj.headers.location), inj.headers.location);
   const s1 = await req("/agent/oauth2/start?rd=/agent/");
   check("/agent/oauth2/start chuyển tới nhà cấp danh tính với PKCE S256 và redirect_uri đúng", s1.status === 302 && /code_challenge_method=S256/.test(s1.headers.location) && s1.headers.location.includes(encodeURIComponent("https://ai.neu.edu.vn/agent/oauth2/callback")), s1.headers.location?.slice(0, 90));
   const api0 = await req("/agent/vllm/v1/models");

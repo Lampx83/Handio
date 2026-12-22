@@ -38,6 +38,8 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 - **Chặt hơn khi agent chạy lệnh**: lệnh dùng ký tự đại diện, lệnh Windows (cmd) và liên kết trỏ ra ngoài dự án nay được kiểm tra đúng như các lệnh khác trước khi chạy.
 - **Kiểm tra bản mới khi chưa đăng nhập báo đúng lý do** thay vì báo đang dùng bản mới nhất (Desktop).
 - **Bấm Dừng khi đang gửi ảnh không còn bị trừ hàng trăm nghìn token** hạn mức.
+- **Dán cả danh sách lớp vào nhóm** trên trang quản trị *Hạn mức* không còn bị từ chối vì quá dài; lệnh `quota.sh group` nay ghi đúng tệp nhóm (quản trị viên).
+- **Tìm web và tải trang không còn bị một trang quá chậm** hoặc một người dùng chiếm hết chỗ.
 - **Phiên đăng nhập hỏng luôn có nút Đăng nhập lại**: có trường hợp máy chủ từ chối phiên mà ứng dụng lại báo "Key sai hoặc chưa nhập, vào Cài đặt", trong khi người đăng nhập tài khoản trường không có key nào để nhập.
 - **Vá lỗ hổng bảo mật ở thư viện đi kèm**: bản Desktop dùng Electron 44.13.3, thư viện giải nén tệp Excel lên bản đã vá.
 - **Bản ứng dụng quá cũ giờ được báo rõ thay vì chạy lỗi âm thầm**: ứng dụng cài từ trước 0.8.21 (ví dụ bản Windows đầu tiên, đọc/sửa tệp hỏng, tốn token vô ích) khi gửi yêu cầu sẽ thấy lời nhắn "Bản ứng dụng này đã quá cũ… hãy tải bản mới" kèm địa chỉ tải. Không ảnh hưởng bản web và bản mới.

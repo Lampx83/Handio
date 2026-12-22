@@ -34,7 +34,9 @@ SEARCH_PER_10MIN = int(os.environ.get("NEU_TOOLS_SEARCH_PER_10MIN", "40"))
 FETCH_PER_10MIN = int(os.environ.get("NEU_TOOLS_FETCH_PER_10MIN", "60"))
 SEARCH_GLOBAL_PER_MIN = int(os.environ.get("NEU_TOOLS_SEARCH_GLOBAL_PER_MIN", "90"))
 MAX_BODY = 2 * 1024 * 1024
-FETCH_TIMEOUT = 15
+FETCH_TIMEOUT = 15        # mỗi lần chờ của socket
+FETCH_TOTAL = 25          # cả lần tải, gồm chuyển hướng (trang nhỏ giọt từng byte thì hạn của socket không bao giờ tới)
+MAX_PER_USER = 4          # số yêu cầu cùng lúc của một người (có 16 chỗ cho cả trường)
 MAX_REDIRECTS = 4
 ALLOWED_PORTS = {80, 443, 8080, 8443}
 UA = "Mozilla/5.0 (compatible; NEUAgentFetch/1.0; +https://ai.neu.edu.vn/agent/guide/)"
@@ -99,12 +101,25 @@ class _Pinned(http.client.HTTPConnection):
     def __init__(self, host, port, ip, tls, timeout):
         super().__init__(host, port, timeout=timeout)
         self._ip, self._tls = ip, tls
+        self._raw, self._aborted = None, False
 
     def connect(self):
-        sock = socket.create_connection((self._ip, self.port), self.timeout)
+        self.sock = self._raw = socket.create_connection((self._ip, self.port), self.timeout)
         if self._tls:
-            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=self.host)
-        self.sock = sock
+            self.sock = self._raw = ssl.create_default_context().wrap_socket(self.sock, server_hostname=self.host, do_handshake_on_connect=False)
+        if self._aborted:
+            raise socket.timeout()
+        if self._tls:
+            self.sock.do_handshake()   # kiểm chứng chỉ + tên miền ở đây; bắt tay sau khi gán để abort() cắt được
+
+    def abort(self):
+        """Cắt từ luồng khác khi hết hạn: lần đọc đang chờ trả về ngay."""
+        self._aborted = True
+        if self._raw is not None:
+            try:
+                socket.socket.shutdown(self._raw, socket.SHUT_RDWR)
+            except OSError:
+                pass
 
 
 class FetchError(Exception):
@@ -116,10 +131,16 @@ TEXT_TYPES = ("text/", "application/json", "application/xml", "application/xhtml
 
 def fetch_url(url, resolve=None, ip_ok=is_public_ip, connect=_Pinned):
     """Tải trang (theo chuyển hướng có kiểm tra lại). Trả về (url_cuối, content_type, bytes)."""
-    cur = url
+    cur, deadline, expired = url, time.monotonic() + FETCH_TOTAL, threading.Event()
     for _ in range(MAX_REDIRECTS + 1):
         scheme, host, port, path, ip = check_url(cur, resolve, ip_ok)
-        conn = connect(host, port, ip, scheme == "https", FETCH_TIMEOUT)
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise FetchError("Trang không trả lời kịp.")
+        conn = connect(host, port, ip, scheme == "https", min(FETCH_TIMEOUT, left))
+        timer = threading.Timer(left, lambda c=conn: (expired.set(), c.abort()))
+        timer.daemon = True
+        timer.start()
         try:
             conn.request("GET", path, headers={"Host": host if port in (80, 443) else f"{host}:{port}", "User-Agent": UA, "Accept": "text/html,application/xhtml+xml,text/plain,application/json;q=0.8,*/*;q=0.5", "Accept-Language": "vi,en;q=0.8", "Accept-Encoding": "identity", "Connection": "close"})
             r = conn.getresponse()
@@ -135,14 +156,17 @@ def fetch_url(url, resolve=None, ip_ok=is_public_ip, connect=_Pinned):
             if ctype and not ctype.startswith(TEXT_TYPES):
                 raise FetchError(f"Không đọc được loại nội dung '{ctype}' (chỉ trang web và văn bản; PDF/ảnh hãy tải về rồi dùng read_document/read_image).")
             body = r.read(MAX_BODY + 1)
+            if expired.is_set():   # bị cắt giữa chừng: read() trả phần đã nhận như thể trang đã hết
+                raise FetchError("Trang không trả lời kịp.")
             if len(body) > MAX_BODY:
                 body = body[:MAX_BODY]
             return cur, ctype, body, r.getheader("Content-Type") or ""
         except (OSError, http.client.HTTPException) as e:
-            if isinstance(e, socket.timeout):
+            if expired.is_set() or isinstance(e, socket.timeout):
                 raise FetchError("Trang không trả lời kịp.")
             raise FetchError("Không tải được trang: " + type(e).__name__)
         finally:
+            timer.cancel()
             conn.close()
     raise FetchError("Trang chuyển hướng quá nhiều lần.")
 
@@ -345,6 +369,25 @@ class Limiter:
 LIMITER = Limiter()
 STATS = {"search": 0, "fetch": 0, "errors": 0, "limited": 0}
 SLOTS = threading.BoundedSemaphore(16)
+ACTIVE = {}   # người -> số yêu cầu đang chạy
+ACTIVE_LOCK = threading.Lock()
+
+
+def enter(user):
+    with ACTIVE_LOCK:
+        if ACTIVE.get(user, 0) >= MAX_PER_USER:
+            return False
+        ACTIVE[user] = ACTIVE.get(user, 0) + 1
+        return True
+
+
+def leave(user):
+    with ACTIVE_LOCK:
+        n = ACTIVE.get(user, 1) - 1
+        if n > 0:
+            ACTIVE[user] = n
+        else:
+            ACTIVE.pop(user, None)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -388,7 +431,10 @@ class Handler(BaseHTTPRequestHandler):
         if not ok:
             STATS["limited"] += 1
             return self._err(429, f"Bạn tìm/tải trang quá nhiều trong thời gian ngắn. Thử lại sau khoảng {wait} giây, hoặc dùng những kết quả đã có.", {"Retry-After": str(wait)})
+        if not enter(user):
+            return self._err(429, "Bạn đang tìm/tải nhiều trang cùng lúc. Đợi các yêu cầu đang chạy xong rồi thử lại.", {"Retry-After": "5"})
         if not SLOTS.acquire(blocking=False):
+            leave(user)
             return self._err(429, "Dịch vụ đang bận, thử lại sau ít giây.", {"Retry-After": "5"})
         try:
             if kind == "search":
@@ -420,6 +466,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(500, "Lỗi dịch vụ.")
         finally:
             SLOTS.release()
+            leave(user)
 
 
 def main():

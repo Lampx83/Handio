@@ -140,7 +140,9 @@ jobs:
           set -euo pipefail
           v=$(node -p "require('./package.json').version")
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$v" >/dev/null 2>&1; then
+          # liệt kê thẻ thay vì hỏi đúng một thẻ: lỗi mạng/API làm bước này ĐỎ, không bị hiểu nhầm là "chưa phát hành"
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$v" --jq '.[].ref')
+          if grep -qxF "refs/tags/v$v" <<<"$tags"; then
             echo "needed=false" >> "$GITHUB_OUTPUT"; echo "Phiên bản $v đã có tag v$v: không dựng Desktop mới."
           else
             echo "needed=true" >> "$GITHUB_OUTPUT"; echo "Phiên bản $v chưa phát hành: sẽ dựng và phát hành bản Desktop."
