@@ -3,6 +3,9 @@ import { findMath, renderTex } from "./math";
 import { highlight } from "./highlight";
 import { CHECK_ICON, COPY_ICON } from "./copy";
 
+// chỗ giữ (\u0000số\u0000) không bao giờ được nằm trong thuộc tính: lúc khôi phục, dấu nháy trong HTML đó sẽ kết thúc thuộc tính và chèn được thuộc tính lạ
+const noHeld = (s: string): string => s.replace(/\u0000\d+\u0000/g, "");
+
 /** Giữ chỗ cho đoạn HTML đã dựng an toàn (công thức, liên kết, ảnh) để các bước định dạng sau không đụng vào. */
 class Stash {
   private items: string[] = [];
@@ -22,6 +25,7 @@ const localImage = (src: string): boolean => !!src && !/^[a-z][a-z0-9+.-]*:/i.te
 
 function inline(raw: string): string {
   return raw
+    .replace(/\u0000/g, "")
     .split(/(`[^`\n]+`)/g)
     .map((part0, i) => {
       let part = part0;
@@ -41,15 +45,16 @@ function inline(raw: string): string {
       part = part.replace(/\\\$/g, "$");
       let t = esc(part);
       // ảnh: ![mô tả](đường dẫn). Ảnh từ mạng KHÔNG được tải (nội dung do mô hình sinh ra không được phép gọi ra ngoài): hiện thành liên kết.
-      t = t.replace(/!\[([^\]]*)\]\(([^\s)]+)\)/g, (_m, alt: string, src: string) => {
+      t = t.replace(/!\[([^\]]*)\]\(([^\s)\u0000]+)\)/g, (_m, alt0: string, src: string) => {
+        const alt = noHeld(alt0);
         const url = src.replace(/&amp;/g, "&");
         if (/^https?:\/\//i.test(url)) return st.hold(`<a href="${src}" target="_blank" rel="noopener noreferrer">🖼 ${alt || "ảnh"}</a>`);
         if (localImage(url)) return st.hold(`<img class="md-img" data-path="${src}" alt="${alt}">`);
         return alt || "ảnh";
       });
-      t = t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, text: string, url: string) => st.hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>`));
+      t = t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)\u0000]+)\)/g, (_m, text: string, url: string) => st.hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>`));
       // địa chỉ trần: https://…
-      t = t.replace(/(^|[\s(])(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]])/g, (_m, pre: string, url: string) => pre + st.hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`));
+      t = t.replace(/(^|[\s(])(https?:\/\/[^\s<>"\u0000]*[^\s<>".,;:!?)\]\u0000])/g, (_m, pre: string, url: string) => pre + st.hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`));
       t = t.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
       t = t.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
       t = t.replace(/(^|[^*\w])\*([^*\n]+)\*(?![*\w])/g, "$1<em>$2</em>");

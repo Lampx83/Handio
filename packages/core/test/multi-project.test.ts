@@ -111,10 +111,20 @@ describe("nhiều dự án chạy cùng lúc", () => {
     for (const n of ["B", "C"]) {
       await c.projectCreate!({ name: n });
       ids.push((await c.projectsState!()).active);
-      (llms.get(ids.at(-1)!) as unknown as { gate: Promise<void>; gated: boolean }); // chỉ để chắc có mô hình
     }
-    // dự án 1 đang chạy; B và C chưa chạy. Mở cổng cho B, C bằng cách làm cho chúng bận: thay mô hình có cổng
-    expect(events.filter((e) => e.type === "notice" && /tối đa/.test(String((e as { text?: string }).text))).length).toBe(0);
+    // dự án 1 và B đang chạy (đủ hạn), C bị từ chối: giao diện phải biết để trả chữ về ô nhập
+    await c.projectOpen!(ids[1]);
+    const hold = llms.get(ids[1]) as unknown as { gate: Promise<void> };
+    let openB!: () => void;
+    hold.gate = new Promise<void>((r) => (openB = r));
+    sends.push(c.send("2"));
+    await until(async () => (await c.getState()).busy);
+    await c.projectOpen!(ids[2]);
+    await c.send("việc của C");
+    expect(events.filter((e) => e.type === "send_rejected")).toEqual([{ type: "send_rejected", text: "việc của C" }]);
+    expect((await c.getState()).busy).toBe(false);
+    expect(events.filter((e) => e.type === "notice" && /tối đa/.test(String((e as { text?: string }).text))).length).toBe(1);
+    openB();
     llms.get(ids[0])!.open();
     await Promise.all(sends);
   });

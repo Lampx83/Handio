@@ -39,3 +39,12 @@ export function store(key: string): { get(): string | null; set(v: string): void
     },
   };
 }
+
+/** Hộp có nội dung chưa lưu: hỏi trước khi bỏ, cả khi bấm Esc. Trả hàm hỏi để nút Huỷ/Đóng dùng chung (true = được bỏ). */
+export function guardUnsaved(dlg: HTMLDialogElement, dirty: () => boolean): () => boolean {
+  const ok = (): boolean => !dirty() || confirm("Bỏ phần bạn vừa sửa mà chưa lưu?");
+  dlg.addEventListener("cancel", (e) => {
+    if (!ok()) e.preventDefault();
+  });
+  return ok;
+}

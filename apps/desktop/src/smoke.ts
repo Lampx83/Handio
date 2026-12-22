@@ -153,10 +153,10 @@ export async function runSmoke(c: Ctx): Promise<number> {
     const work = c.controllers.get("work")!;
     const userData = path.join(c.dir, "userData");
     const chats = await work.chatList();
-    check("Work: cuộc trò chuyện được lưu sau mỗi lượt", chats.length >= 2, chats.map((x) => x.title).join(" | "));
+    check("Work: cuộc trò chuyện được lưu sau mỗi lượt, không lẫn cuộc của tab Code", chats.length >= 1 && !chats.some((x) => /Sửa lỗi/.test(x.title)) && (await c.controllers.get("code")!.chatList()).some((x) => /Sửa lỗi/.test(x.title)), chats.map((x) => x.title).join(" | "));
     const chatFiles = await fs.readdir(path.join(userData, "chats", "work", "default"));
     const mode = (await fs.stat(path.join(userData, "chats", "work", "default", chatFiles[0]))).mode & 0o777;
-    check("lịch sử lưu ở thư mục dữ liệu ứng dụng (quyền 600), không ghi vào thư mục dự án", chatFiles.length >= 2 && mode === 0o600 && !(await fs.readdir(c.workDir)).some((f) => f.includes("chat")), mode.toString(8));
+    check("lịch sử lưu ở thư mục dữ liệu ứng dụng (quyền 600), không ghi vào thư mục dự án", chatFiles.length >= 1 && mode === 0o600 && !(await fs.readdir(c.workDir)).some((f) => f.includes("chat")), mode.toString(8));
     const created = await work.projectCreate({ name: "Hồ sơ smoke", instructions: "Luôn xưng hô trang trọng." });
     const stNew = await work.getState();
     check("Work: tạo dự án mới có thư mục riêng và AGENTS.md", "ok" in created && stNew.workspace.includes(path.join(c.dir, "projects", "work")) && (await fs.readFile(path.join(stNew.workspace, "AGENTS.md"), "utf8")).includes("trang trọng") && stNew.memoryFiles.includes("AGENTS.md"), stNew.workspace);
@@ -165,7 +165,7 @@ export async function runSmoke(c: Ctx): Promise<number> {
     check("giao diện hiện tên dự án", await waitFor(`document.querySelector('#panel-work .projbtn .pj-nm')?.textContent === 'Hồ sơ smoke'`, 8000));
     await shot("04-work-project");
     await work.projectOpen("default");
-    check("Work: quay lại dự án mẫu, tệp và lịch sử cũ còn nguyên", (await work.listDir(".")).some((e) => e.name === "diem-hoc-phan.xlsx") && (await work.chatList()).length >= 2);
+    check("Work: quay lại dự án mẫu, tệp và lịch sử cũ còn nguyên", (await work.listDir(".")).some((e) => e.name === "diem-hoc-phan.xlsx") && (await work.chatList()).length >= 1);
     const removed = await work.projectRemove(stNew.projectId);
     check("Work: bỏ dự án khỏi danh sách KHÔNG xoá thư mục trên đĩa", "ok" in removed && !!(await fs.stat(path.join(stNew.workspace, "AGENTS.md")).catch(() => null)));
     // tạo lại đúng tên vừa bỏ: giữ nguyên tên người dùng gõ (không thành "… (2)"), dùng lại thư mục trống cũ
@@ -326,6 +326,52 @@ export async function runSmoke(c: Ctx): Promise<number> {
     check("tấn công: không thể đặt quy tắc cho phép qua cài đặt", atk.settings === "rejected");
     check("tấn công: không điều hướng được ra ngoài app://", atk.href.startsWith("app://main/") && atk.afterNav.startsWith("app://main/"), atk.afterNav);
     await js(`clearInterval(window.__approver); 1`);
+
+    // ---------------- nạp lại cửa sổ giữa lúc agent chờ duyệt (đăng nhập lại, đóng rồi mở): hội thoại và yêu cầu duyệt phải còn nguyên
+    {
+      const code = c.controllers.get("code")!;
+      const reload = async () => {
+        await new Promise<void>((r) => { c.win.webContents.once("did-finish-load", () => r()); c.win.webContents.reload(); });
+        await waitFor(`!!document.querySelector('#tab-code')`, 15000);
+        await js(`document.querySelector('#tab-code').click(); 1`);
+      };
+      await code.newSession();
+      await code.setMode("default");
+      void code.send("Sửa lỗi trong hàm tính điểm trung bình");
+      check("nạp lại: agent đang chờ duyệt", await waitFor(`!!document.querySelector('#panel-code .ask button.primary')`, 30000));
+      await reload();
+      check("nạp lại cửa sổ: hội thoại đang mở, 'Đang làm việc' và yêu cầu duyệt hiện lại", await waitFor(`/Sửa lỗi trong hàm/.test(document.querySelector('#panel-code .msg-user')?.textContent ?? '') && !!document.querySelector('#panel-code .working') && !!document.querySelector('#panel-code .ask button.primary')`, 10000), await js<string>(`document.querySelector('#panel-code .feed')?.textContent?.slice(0, 200) ?? ''`));
+      await shot("20-reload");
+      await js(`window.__approver = setInterval(() => document.querySelector('#panel-code .ask button.primary')?.click(), 120); 1`);
+      check("nạp lại: duyệt từ thẻ vừa dựng lại thì lượt chạy tiếp tới xong", await waitFor(`!document.querySelector('#panel-code .working') && !document.querySelector('#panel-code .ask')`, 60000));
+      await js(`clearInterval(window.__approver); 1`);
+      await reload();
+      check("nạp lại khi agent rảnh: vẫn thấy cuộc trò chuyện đang mở", await waitFor(`/Sửa lỗi trong hàm/.test(document.querySelector('#panel-code .msg-user')?.textContent ?? '') && !document.querySelector('#panel-code .working')`, 10000));
+
+      // tin bị từ chối (nhóm không được dùng tab): không kẹt ở "Đang làm việc…", chữ trở lại ô nhập
+      const quota = (tabs: string[]) => (code as unknown as { llm: { onQuota(q: unknown): void } }).llm.onQuota({ state: "ok", used: 0, limit: 100, tabs });
+      quota(["work"]);
+      await js(`(() => { const t = document.querySelector('#panel-code textarea'); t.value = 'việc bị từ chối'; t.dispatchEvent(new Event('input', {bubbles: true})); t.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); return 1; })()`);
+      check("tin bị từ chối: thôi 'Đang làm việc', chữ trở lại ô nhập", await waitFor(`/không được dùng tab/.test(document.querySelector('#panel-code .feed')?.textContent ?? '') && !document.querySelector('#panel-code .working') && document.querySelector('#panel-code textarea').value === 'việc bị từ chối'`, 5000));
+      quota(["work", "code", "design"]);
+
+      // Esc trong hộp sửa tệp: hỏi trước khi bỏ phần chưa lưu
+      await js(`window.confirm = () => { window.__asked = (window.__asked ?? 0) + 1; return false; }; document.querySelector('#panel-code [role=treeitem][title="AGENTS.md"], #panel-code [role=treeitem]:not([title="src"])')?.click(); 1`);
+      const opened = await waitFor(`[...document.querySelectorAll('dialog[open] button')].some((b) => b.textContent === 'Sửa')`, 5000);
+      const esc = await js<{ asked: number; open: boolean; text: string }>(`(() => {
+        [...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent === 'Sửa').click();
+        const ta = document.querySelector('dialog[open] textarea.ed');
+        const d = document.querySelector('dialog[open]');
+        d.dispatchEvent(new Event('cancel', { cancelable: true }));
+        const before = window.__asked ?? 0;
+        ta.value += ' đang gõ dở';
+        const go = d.dispatchEvent(new Event('cancel', { cancelable: true }));
+        const r = { asked: (window.__asked ?? 0) - before, open: !go, text: ta.value.slice(-10) };
+        d.close();
+        return r;
+      })()`).catch((e) => ({ asked: -1, open: false, text: String(e) }));
+      check("Esc khi đang sửa tệp: hỏi trước, chưa đồng ý thì không đóng", opened && esc.asked === 1 && esc.open, JSON.stringify(esc));
+    }
   } catch (e) {
     check("kịch bản chạy không bị lỗi", false, (e as Error).stack ?? String(e));
   }

@@ -1,7 +1,7 @@
 import "@neu/agent-ui/style.css";
 import { brandName, buildWorkSamples, createMultiProject, KvChatStore, setBrandName, KvProjectHost, LocalController, MemoryEnv, SAMPLE_DESIGN, SAMPLE_PROJECT, type AgentController, type Env, type Profile, type ProjectInfo, type RawPack, type Settings, type SettingsStore, type TrustStore } from "@neu/agent-core";
 import { mountShell, initFeedbackHub } from "@neu/agent-ui";
-import { autosave, restore, wipe } from "./persist";
+import { attach, onSaveProblem, wipe, type SaveProblem } from "./persist";
 import { runJsSandbox } from "./sandbox";
 import { shrinkImageBrowser } from "./image";
 
@@ -57,18 +57,16 @@ type Seed = () => Promise<Record<string, string | Uint8Array>>;
  */
 function makeProjects(profile: Profile, root: string, legacySeed: Seed, legacyName: string, defaultName: string) {
   const keyOf = (info: ProjectInfo) => (info.id === "default" ? profile : `${profile}-${info.id}`);
-  let cur: { info: ProjectInfo; env: MemoryEnv } | null = null;
   // Không còn nạp dữ liệu mẫu: dự án mới luôn trống. (legacySeed chỉ để dọn bản mẫu cũ đã nạp trước đây trong trình duyệt)
-  const load = async (_info: ProjectInfo, _env: MemoryEnv) => {};
+  let cur: { info: ProjectInfo; env: MemoryEnv } | null = null;
+  const saveNow = new WeakMap<MemoryEnv, () => Promise<void>>();
   const host = new KvProjectHost(
     { get: (k) => ls.get(k), set: (k, v) => ls.set(k, v) },
     `neu.projects.${profile}`,
     { id: "default", name: defaultName },
     async (info) => {
       const env = new MemoryEnv(root);
-      if (!(await restore(keyOf(info), env))) await load(info, env);
-      const save = autosave(keyOf(info), env);
-      await save();
+      saveNow.set(env, await attach(keyOf(info), env));
       if (profile === "code") env.runJs = runJsSandbox;
       env.shrinkImage = shrinkImageBrowser;
       cur = { info, env };
@@ -86,9 +84,7 @@ function makeProjects(profile: Profile, root: string, legacySeed: Seed, legacyNa
   const reset = async () => {
     if (!cur) return;
     for (const e of cur.env.exportEntries()) await cur.env.remove(e.path);
-    await wipe(keyOf(cur.info));
-    await load(cur.info, cur.env);
-    await autosave(keyOf(cur.info), cur.env)();
+    await saveNow.get(cur.env)?.();
   };
   /**
    * Dọn dữ liệu mẫu cũ MỘT lần: chỉ xoá tệp còn nguyên như bản mẫu (người dùng đã sửa/tạo thì giữ), rồi đổi tên dự án “mẫu”.
@@ -108,7 +104,7 @@ function makeProjects(profile: Profile, root: string, legacySeed: Seed, legacyNa
         /* không có tệp này: bỏ qua */
       }
     }
-    await autosave(keyOf({ id: "default" } as ProjectInfo), env)();
+    await saveNow.get(env)?.();
     const d = (await host.list()).projects.find((x) => x.id === "default");
     if (d && d.name === legacyName) await host.rename("default", defaultName);
     if (before !== "default") await host.open(before);
@@ -172,7 +168,31 @@ async function loadBrand(): Promise<void> {
   document.title = brandName();
 }
 
+const PROBLEM_TEXT: Record<SaveProblem, string> = {
+  "other-tab": "Dự án đang mở ở một tab khác của trình duyệt. Tệp thay đổi ở tab này sẽ KHÔNG được lưu: hãy dùng tab kia, hoặc đóng nó rồi tải lại trang này.",
+  read: "Không đọc được dữ liệu đã lưu trong trình duyệt, nên tệp thay đổi lúc này sẽ KHÔNG được lưu. Hãy tải lại trang; nếu vẫn lỗi thì tải tệp cần giữ về máy.",
+  write: "Chưa lưu được thay đổi mới nhất (thường do trình duyệt hết chỗ). Hãy tải tệp cần giữ về máy, xoá bớt dự án cũ rồi thử lại.",
+};
+/** Báo ở đầu trang chừng nào tệp còn chưa được lưu: người dùng phải biết TRƯỚC khi đóng tab. */
+function showSaveProblems(list: SaveProblem[]): void {
+  document.getElementById("save-problem")?.remove();
+  const p = (["write", "read", "other-tab"] as const).find((x) => list.includes(x));
+  if (!p) return;
+  const el = document.createElement("div");
+  el.id = "save-problem";
+  el.className = "save-problem";
+  el.setAttribute("role", "alert");
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "btn sm";
+  b.textContent = "Tải lại trang";
+  b.addEventListener("click", () => location.reload());
+  el.append(Object.assign(document.createElement("span"), { textContent: PROBLEM_TEXT[p] }), b);
+  document.body.prepend(el);
+}
+
 async function main(): Promise<void> {
+  onSaveProblem(showSaveProblems);
   await loadBrand();
   const hasMock = await mockAvailable();
   // Đường dẫn tương đối theo trang (…/agent/ → …/agent/vllm/v1): nginx cùng nguồn chuyển tới gateway và tự gắn key

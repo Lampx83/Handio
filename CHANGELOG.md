@@ -27,6 +27,17 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 - **Một lượt làm việc không còn âm thầm ăn hết hạn mức token trong ngày**: lượt dùng tới 1/4 hạn mức thì bạn được báo và agent được nhắc làm cho xong phần chính; tới một nửa thì agent dừng, tóm tắt đã làm gì, còn gì, và bạn gõ "tiếp tục" nếu muốn làm tiếp.
 
 ### Sửa
+- **Bản web mở ở hai tab không còn ghi đè mất tệp của nhau**: tab mở sau báo rõ là thay đổi ở đó sẽ không được lưu. Trình duyệt hết chỗ hoặc không đọc được dữ liệu đã lưu cũng được báo ngay, thay vì im lặng.
+- **Nạp lại cửa sổ (đăng nhập lại, đóng rồi mở) không còn mất cuộc trò chuyện đang mở**: hội thoại, việc đang chạy và yêu cầu duyệt đang chờ hiện lại đầy đủ.
+- **Mất mạng không còn làm bạn bị đăng xuất** (Desktop): chỉ khi máy chủ từ chối phiên thì mới phải đăng nhập lại.
+- **Lịch sử trò chuyện của ba tab Work, Code, Design không còn lẫn vào nhau** (Desktop): lịch sử cũ được tự chuyển sang đúng tab.
+- **`/undo` không xoá phần bạn tự sửa sau agent**: ứng dụng báo trước, gõ `/undo` lần nữa mới hoàn tác. Thư mục có tệp khác bên trong được giữ lại.
+- **Tóm tắt hội thoại dài giữ nguyên văn yêu cầu bạn vừa gửi**, và bấm **Dừng** thì dừng thật, kể cả khi đang tóm tắt.
+- **Ghi tệp không còn để lại tệp hỏng khi ổ đĩa đầy** hoặc ứng dụng bị tắt giữa chừng (Desktop).
+- **Tin gửi bị từ chối trả lại ô nhập**, không còn kẹt ở "Đang làm việc…". Bấm Esc trong hộp sửa tệp không còn dừng agent, và ứng dụng hỏi trước khi bỏ phần chưa lưu.
+- **Chặt hơn khi agent chạy lệnh**: lệnh dùng ký tự đại diện, lệnh Windows (cmd) và liên kết trỏ ra ngoài dự án nay được kiểm tra đúng như các lệnh khác trước khi chạy.
+- **Kiểm tra bản mới khi chưa đăng nhập báo đúng lý do** thay vì báo đang dùng bản mới nhất (Desktop).
+- **Bấm Dừng khi đang gửi ảnh không còn bị trừ hàng trăm nghìn token** hạn mức.
 - **Phiên đăng nhập hỏng luôn có nút Đăng nhập lại**: có trường hợp máy chủ từ chối phiên mà ứng dụng lại báo "Key sai hoặc chưa nhập, vào Cài đặt", trong khi người đăng nhập tài khoản trường không có key nào để nhập.
 - **Vá lỗ hổng bảo mật ở thư viện đi kèm**: bản Desktop dùng Electron 44.13.3, thư viện giải nén tệp Excel lên bản đã vá.
 - **Bản ứng dụng quá cũ giờ được báo rõ thay vì chạy lỗi âm thầm**: ứng dụng cài từ trước 0.8.21 (ví dụ bản Windows đầu tiên, đọc/sửa tệp hỏng, tốn token vô ích) khi gửi yêu cầu sẽ thấy lời nhắn "Bản ứng dụng này đã quá cũ… hãy tải bản mới" kèm địa chỉ tải. Không ảnh hưởng bản web và bản mới.

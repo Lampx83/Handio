@@ -180,6 +180,7 @@ export async function createMultiProject(o: ControllerOptions & { projects: Proj
       const others = [...children].filter(([id, c]) => id !== activeId && c.isBusy()).length;
       if (!active.isBusy() && others >= MAX_PARALLEL_PROJECTS - 1 && t && !/^[/!]/.test(t)) {
         fire({ type: "notice", level: "warn", text: `Đang có ${others} dự án khác làm việc cùng lúc (tối đa ${MAX_PARALLEL_PROJECTS}). Hãy đợi một dự án xong rồi gửi tiếp.` });
+        fire({ type: "send_rejected", text });
         return;
       }
       return active.send(text);
