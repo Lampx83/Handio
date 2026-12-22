@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """NEU Agent - trang tổng quan quản trị (máy 220). Chỉ dùng thư viện chuẩn của Python 3.
 
-Đọc JSONL chẩn đoán (giữ 90 ngày) + nhật ký nginx (giữ 14 ngày, số liệu theo ngày được cộng dồn sang nginx-daily.json) rồi viết:
+Đọc JSONL chẩn đoán (90 ngày gần nhất) + nhật ký nginx (giữ 14 ngày, số liệu theo ngày được cộng dồn sang nginx-daily.json) rồi viết:
   <out>/index.html   trang tổng quan (một tệp tĩnh, biểu đồ SVG, không script, không tài nguyên ngoài) — là trang mặc định của /agent/admin/ (khoảng 30 ngày)
   <out>/index-1d.html, index-3d.html, index-7d.html, index-90d.html   cùng trang cho các khoảng 1 ngày/3 ngày (chia theo giờ), 7 ngày, 90 ngày
   <out>/stats.json   cùng số liệu dạng JSON
