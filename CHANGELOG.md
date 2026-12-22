@@ -5,6 +5,8 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 
 ## [Chưa phát hành]
 
+## [0.9.0] - 2026-12-23
+
 ### Thêm
 - **Góp ý qua Feedback Hub (bản web, tuỳ chọn)**: khi quản trị bật, nút **Góp ý** mở hộp góp ý dùng chung của hub để đội phát triển đọc, trả lời và theo dõi. Chưa bật thì giữ nguyên hộp góp ý hiện tại; bản máy tính chưa đổi.
 - **Tab Code: agent nhìn được giao diện thật**: khi kiểm tra trang, agent có thể chụp ảnh sau khi bấm thử và xem ảnh đó (bản cài máy tính), không cần bạn chụp màn hình gửi.
@@ -18,6 +20,7 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 - **Nhóm người dùng tuỳ tạo** (quản trị viên): gán email hoặc tài khoản vào nhóm như một lớp học hay nhóm giảng viên, rồi đặt riêng cho nhóm hạn mức token/ngày, tab được dùng, mô hình được dùng và hạn mức token riêng cho từng tab. Sửa ngay trên trang quản trị *Hạn mức* (dán cả danh sách email) hoặc bằng `quota.sh group`, có hiệu lực từ yêu cầu kế tiếp. Trang này cũng hiện cấu hình theo bậc, và trang quản trị đếm số yêu cầu bị từ chối theo lý do. Chưa tạo nhóm nào thì mọi thứ như cũ.
 
 ### Thay đổi
+- **Chính sách quyền riêng tư: số liệu kỹ thuật được lưu lâu dài** để cải tiến ứng dụng và nghiên cứu của Trường, thay vì tự xoá sau 90 ngày; áp dụng cả số liệu đã thu trước đó. Số liệu này vẫn không có nội dung hội thoại, tên tệp, email hay IP. Tắt được ở Cài đặt, ô "Gửi số liệu lỗi".
 - **Trang giới thiệu, hướng dẫn, nhật ký thay đổi và quyền riêng tư có giao diện mới**: thanh trên gọn và luôn hiện khi cuộn, nút **Tải bản cài** / **Mở bản web** ngay đầu trang, mục Tải về chia theo macOS, Windows, bản web, phần bảo mật và đăng nhập tài khoản trường. Trang hướng dẫn, nhật ký thay đổi, quyền riêng tư dùng chung một khung, có mục lục bên cạnh trên màn rộng. Tự đổi sáng/tối theo máy, đọc tốt trên điện thoại.
 - **Giao diện mới, gọn và hiện đại hơn** (web và Desktop): chuyển tab Work/Code/Design dạng nút gạt có biểu tượng; thanh bên, khung trò chuyện, khối công cụ, khối mã, bảng, ô nhập và hộp thoại đồng bộ màu xanh NEU, bo góc và đổ bóng nhẹ; biểu tượng nét mảnh thay cho emoji; màn hình chào có thẻ gợi ý theo từng tab. Chế độ tối rõ hơn, viền focus dễ thấy khi dùng bàn phím, điện thoại không còn tràn thanh trên.
 - **Chỉ vào để sửa riêng tư hơn**: phần trích từ thiết kế gửi cho agent nay tự che giá trị ô nhập (kể cả mật khẩu), chữ trong ô nhập nhiều dòng, dữ liệu nhúng dài, chú thích ẩn và token/mật khẩu trong đường dẫn.
