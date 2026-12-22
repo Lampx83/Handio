@@ -51,6 +51,25 @@ describe("NodeEnv", () => {
   });
 });
 
+describe("symlink treo (đích chưa tồn tại)", () => {
+  it.skipIf(process.platform === "win32")("không ghi được ra ngoài dự án qua symlink treo; symlink treo trong dự án vẫn dùng được", async () => {
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "neu-out-")));
+    const ctx: ToolContext = { env, root: tmp, extraDirs: [], readFiles: new Map(), undoStack: [], todos: [] };
+    fs.symlinkSync(path.join(outside, ".zshenv"), path.join(tmp, "notes.md"));
+    fs.symlinkSync("../" + path.basename(outside) + "/x/y.txt", path.join(tmp, "rel.md"));
+    fs.symlinkSync("b-loop", path.join(tmp, "a-loop"));
+    fs.symlinkSync("a-loop", path.join(tmp, "b-loop"));
+    fs.symlinkSync("trong/moi.txt", path.join(tmp, "ok.md"));
+    try {
+      for (const p of ["notes.md", "rel.md", "a-loop"]) await expect(resolveSafe(ctx, p), p).rejects.toThrow(ToolError);
+      expect(await resolveSafe(ctx, "ok.md")).toBe(path.join(tmp, "trong/moi.txt"));
+    } finally {
+      for (const p of ["notes.md", "rel.md", "a-loop", "b-loop", "ok.md"]) fs.rmSync(path.join(tmp, p), { force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("web_fetch an toàn", () => {
   it("nhận diện địa chỉ riêng tư", () => {
     for (const ip of ["127.0.0.1", "10.1.2.3", "192.168.0.5", "172.20.0.1", "169.254.169.254", "::1", "fe80::1", "::ffff:127.0.0.1", "100.64.0.1"]) expect(isPrivateAddress(ip), ip).toBe(true);

@@ -412,6 +412,7 @@ export class LocalController implements AgentController {
         else await this.branchCommand();
         return;
       }
+      this.session.ctx.signal = this.abort.signal; // tín hiệu của lượt trước có thể đã bị "Dừng": /compact, !lệnh sẽ hỏng ngay
       const r = await this.session.handleInput(text);
       if (r.reset) {
         await this.newSession();

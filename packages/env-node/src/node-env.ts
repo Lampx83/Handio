@@ -162,6 +162,9 @@ export class NodeEnv implements Env {
   async realpath(path: string): Promise<string> {
     return fs.realpath(path);
   }
+  async readlink(path: string): Promise<string | null> {
+    return fs.readlink(path).catch(() => null);
+  }
 
   convertToPdf?: Env["convertToPdf"];
   /** Thu nhỏ ảnh để gửi cho mô hình đọc ảnh; ứng dụng (Electron) cấp bằng nativeImage. */

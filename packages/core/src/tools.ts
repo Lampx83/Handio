@@ -47,6 +47,8 @@ export interface UndoEntry {
   group?: string;
   /** Thời điểm thay đổi (để biết máy chủ đang chạy có cũ hơn mã nguồn không). */
   at?: number;
+  /** Tệp trông thế nào ngay sau khi agent làm xong (null = không còn). Khác lúc hoàn tác = người dùng đã sửa thêm. Trống = không theo dõi. */
+  after?: { size: number; mtimeMs: number } | null;
 }
 
 export interface ToolContext {
@@ -120,11 +122,19 @@ export async function resolveSafe(ctx: ToolContext, p: unknown): Promise<string>
   let cur = abs;
   const rest: string[] = [];
   let real = abs;
+  let hops = 0;
   for (;;) {
     try {
       real = join(await ctx.env.realpath(cur), ...rest.reverse());
       break;
     } catch {
+      // symlink treo (đích chưa có): ghi vào nó là tạo tệp ở ĐÍCH, nên phải đi theo và xét đích, không được coi là tệp trong dự án
+      const link = await ctx.env.readlink?.(cur).catch(() => null);
+      if (link) {
+        if (++hops > 40) throw new ToolError(`${p} là liên kết vòng, không dùng được.`, "outside_project");
+        cur = resolve(dirname(cur), link);
+        continue;
+      }
       const up = dirname(cur);
       if (up === cur || cur === ".") break; // gốc ("/" hoặc "E:/")
       rest.push(basename(cur));
@@ -248,6 +258,28 @@ export async function checkFresh(ctx: ToolContext, p: string, rel: string): Prom
 /** Ghi lại nội dung cũ trước khi sửa (cho /undo, "Thay đổi", /rewind). */
 export function pushUndo(ctx: ToolContext, path: string, old: string | Uint8Array | null, group?: string): void {
   ctx.undoStack.push({ path, old, turn: ctx.turn ?? 0, at: Date.now(), ...(group ? { group } : {}) });
+}
+
+async function stamp(ctx: ToolContext, e: UndoEntry): Promise<void> {
+  const st = await ctx.env.stat(e.path).catch(() => null);
+  if (!st?.isDir) e.after = st ? { size: st.size, mtimeMs: st.mtimeMs } : null;
+}
+
+/** Ghi lại dấu của các tệp vừa đổi (mục từ vị trí `from` trong nhật ký), gọi khi công cụ đã chạy xong. */
+export async function stampUndo(ctx: ToolContext, from: number): Promise<void> {
+  const last = new Map<string, UndoEntry>();
+  for (const e of ctx.undoStack.slice(from)) last.set(e.path, e);
+  for (const e of last.values()) await stamp(ctx, e);
+}
+
+/** Sau khi hoàn tác một tệp: mục cũ hơn của tệp đó phải so với nội dung vừa khôi phục. */
+export async function restampUndo(ctx: ToolContext, path: string): Promise<void> {
+  for (let i = ctx.undoStack.length - 1; i >= 0; i--) {
+    const e = ctx.undoStack[i];
+    if (e.path !== path) continue;
+    if (e.after !== undefined) await stamp(ctx, e);
+    return;
+  }
 }
 
 export async function remember(ctx: ToolContext, p: string): Promise<void> {

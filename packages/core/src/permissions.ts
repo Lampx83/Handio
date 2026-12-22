@@ -1,6 +1,6 @@
 import { commandPatternToRegExp, matchGlob } from "./glob";
 import { isSensitivePath } from "./sensitive";
-import { dangerousReason, isReadonlySegment, isRoutineSegment, parseCommand } from "./shell";
+import { dangerousReason, isReadonlySegment, isRoutineSegment, parseCommand, type ShellKind } from "./shell";
 
 /**
  * Chế độ:
@@ -50,6 +50,8 @@ export class Permissions {
   sessionAllow: string[] = [];
   /** Đã đọc nội dung KHÔNG tin cậy (web) trong lượt này: mọi thao tác ghi/chạy/mạng phải hỏi lại, kể cả chế độ tự động. */
   tainted = false;
+  /** Trình chạy lệnh đang dùng: Windows chạy qua cmd.exe, có luật nháy khác hẳn sh. */
+  shell: ShellKind = "posix";
 
   constructor(rules: PermissionRules, mode: Mode, private root: string) {
     this.allow = rules.allow.slice();
@@ -85,7 +87,7 @@ export class Permissions {
   private bashDenied(command: string): string | null {
     const rules = this.deny.filter((r) => parseRule(r)?.tool === "bash" || parseRule(r)?.tool === "*");
     if (!rules.length) return null;
-    const parts = parseCommand(command)?.map((s) => s.raw) ?? command.split(/&&|\|\||;|\||\n|\$\(|`|\(|\)/).map((x) => x.trim()).filter(Boolean);
+    const parts = parseCommand(command, this.shell)?.map((s) => s.raw) ?? command.split(/&&|\|\||;|\||&|\n|\$\(|`|\(|\)/).map((x) => x.trim()).filter(Boolean);
     for (const rule of rules) if ([command.trim(), ...parts].some((p) => this.bashRuleMatches(rule, p))) return rule;
     return null;
   }
@@ -94,10 +96,10 @@ export class Permissions {
     const name = tool.name;
     const isBash = name === "bash";
     const command = isBash ? String(args.command ?? "") : "";
-    const segs = isBash ? parseCommand(command) : null;
+    const segs = isBash ? parseCommand(command, this.shell) : null;
 
     if (isBash) {
-      const danger = dangerousReason(command, this.root);
+      const danger = dangerousReason(command, this.root, 0, this.shell);
       if (danger) return { decision: "deny", reason: "Lệnh bị chặn vì nguy hiểm: " + danger + "." };
       const rule = this.bashDenied(command);
       if (rule) return { decision: "deny", reason: "Bị chặn bởi quy tắc deny: " + rule };
@@ -150,7 +152,7 @@ export class Permissions {
   remember(tool: ToolInfo, args: Record<string, unknown>): string {
     let rule = tool.name;
     if (tool.name === "bash") {
-      const segs = parseCommand(String(args.command ?? ""));
+      const segs = parseCommand(String(args.command ?? ""), this.shell);
       const first = segs?.[0]?.argv ?? [];
       if (segs && segs.length === 1 && first.length) {
         const n = ["git", "npm", "pip", "pip3", "docker", "cargo", "yarn", "pnpm", "go", "make", "uv", "poetry", "npx"].includes(first[0]) && first.length > 1 ? 2 : 1;
