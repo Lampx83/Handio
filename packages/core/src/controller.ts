@@ -242,6 +242,15 @@ export class LocalController implements AgentController {
     return sess;
   }
 
+  /** Đang gọi máy chủ của tổ chức bằng phiên đăng nhập, không kèm key riêng (máy chủ tự gắn key). */
+  private serverHoldsKey(): boolean {
+    try {
+      return !!this.o.authHeaders && (this.o.authHosts ?? []).includes(new URL(this.settings.baseUrl).host) && !effectiveKey(this.settings, this.builtin).key;
+    } catch {
+      return false;
+    }
+  }
+
   private httpToolRuntime(): HttpToolRuntime | undefined {
     const base = this.o.toolsBase;
     if (!base) return undefined;
@@ -418,7 +427,9 @@ export class LocalController implements AgentController {
       if (e instanceof LlmError && e.kind === "abort") interrupted = true;
       else if (e instanceof LlmError) {
         failed = true;
-        this.fire({ type: "notice", level: "error", text: e.message, ...(e.code === "login_required" ? { action: "login" as const } : {}) });
+        // máy chủ tự gắn key sau khi đăng nhập: 401 ở đây là phiên không còn hợp lệ, người dùng không có key nào để nhập lại
+        const expired = e.status === 401 && e.code !== "login_required" && this.serverHoldsKey();
+        this.fire({ type: "notice", level: "error", text: expired ? "Phiên đăng nhập không còn hiệu lực. Hãy đăng nhập lại; nếu vẫn lỗi, báo quản trị viên." : e.message, ...(expired || e.code === "login_required" ? { action: "login" as const } : {}) });
       }
       else if (e instanceof ToolError) this.fire({ type: "notice", level: "error", text: e.message });
       else this.fire({ type: "notice", level: "error", text: "Lỗi không mong muốn: " + (e as Error).message });

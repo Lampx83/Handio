@@ -170,6 +170,27 @@ describe("lỗi đăng nhập luôn kèm việc cần làm", () => {
     expect((events.find((e: any) => e.type === "notice" && e.level === "error") as any)).not.toHaveProperty("action");
   });
 
+  const sso = (baseUrl: string, key = "") => ({ settings: { baseUrl, key }, extra: { authHeaders: async () => ({ Authorization: "Bearer x" }), authHosts: ["ai.neu.edu.vn"] } });
+  const bad401 = () => {
+    throw new LlmError("Key sai hoặc chưa nhập. Vào Cài đặt để nhập lại.", 401, "auth");
+  };
+  const errorNotice = async (o: ReturnType<typeof sso>) => {
+    const { c, events } = await makeController(bad401, o);
+    await c.send("x");
+    return events.find((e: any) => e.type === "notice" && e.level === "error") as any;
+  };
+
+  it("đăng nhập SSO, không tự nhập key: 401 không kèm login_required (vd no_identity) cũng có nút Đăng nhập lại, không bảo đi nhập key", async () => {
+    const n = await errorNotice(sso("https://ai.neu.edu.vn/agent/vllm/v1"));
+    expect(n).toMatchObject({ action: "login" });
+    expect(n.text).not.toMatch(/key|Cài đặt/i);
+  });
+
+  it("dùng key riêng, hoặc máy chủ khác không nhận đăng nhập: 401 vẫn là lỗi key", async () => {
+    expect(await errorNotice(sso("https://ai.neu.edu.vn/agent/vllm/v1", "sk-gia"))).not.toHaveProperty("action");
+    expect(await errorNotice(sso("https://llm.example.org/v1"))).not.toHaveProperty("action");
+  });
+
   it("friendly(): phản hồi 401 login_required của máy chủ được nhận ra", async () => {
     const { LlmClient } = await import("../src");
     const fetchFn = (async () => new Response('{"error":"login_required","message":"Cần đăng nhập"}', { status: 401, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;

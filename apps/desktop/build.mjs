@@ -29,7 +29,7 @@ fs.rmSync("dist", { recursive: true, force: true });
 fs.mkdirSync("dist/renderer", { recursive: true });
 const common = { bundle: true, sourcemap: !release, logLevel: "info", target: "es2022", legalComments: "none" };
 await build({
-  ...common, entryPoints: { main: "src/main.ts", preload: "src/preload.ts" }, outdir: "dist", platform: "node", format: "cjs", external: ["electron"],
+  ...common, entryPoints: { main: "src/main.ts", preload: "src/preload.ts" }, outdir: "dist", platform: "node", format: "cjs", external: ["electron", "@aws-sdk/client-s3"] /* unzipper (qua exceljs) chỉ require khi mở zip từ S3: không dùng */,
   minify: release,
   define: { "process.env.NODE_ENV": '"production"', __SMOKE__: String(smoke), __DEV__: String(dev), __DEFAULT_BASE_URL__: JSON.stringify(baseUrl), __LAN_GATEWAY__: JSON.stringify(lanGateway), __BUILTIN_KEY__: JSON.stringify(builtinKey), __AUTH__: JSON.stringify(auth) },
 });

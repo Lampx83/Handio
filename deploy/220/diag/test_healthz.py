@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 KEY = "khoa-thu-gia-123"
 
@@ -73,6 +74,10 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.servers = []
         self.old_cred = os.environ.pop("CREDENTIALS_DIRECTORY", None)
+        # ổ đĩa giả: kết quả không phụ thuộc máy đang chạy bài thử còn trống bao nhiêu
+        p = mock.patch("shutil.disk_usage", return_value=shutil._ntuple_diskusage(1024 ** 4, 512 * 1024 ** 3, 512 * 1024 ** 3))
+        p.start()
+        self.addCleanup(p.stop)
 
     def tearDown(self):
         for k in [k for k in os.environ if k.startswith("NEU_HEALTH_")]:
