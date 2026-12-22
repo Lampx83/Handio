@@ -162,6 +162,10 @@ try {
   check("đã đăng nhập: DELETE/PUT lên API quản trị bị nginx chặn (chỉ GET/HEAD/POST)", admD.status === 403 && admPut.status === 403, `${admD.status}/${admPut.status}`);
   const admBig = await req("/agent/admin/api/accounts", { method: "POST", headers: { ...jsonH, Cookie: cookie }, body: JSON.stringify({ op: "add", name: "x".repeat(4000) }) });
   check("thân POST quá lớn (>2 KB) bị nginx từ chối 413 trước khi tới collector", admBig.status === 413, String(admBig.status));
+  const qBody = (n) => JSON.stringify({ op: "group_add", name: "lop", idents: ["x".repeat(n)] });
+  const qPost = (n, h = { Cookie: cookie }) => req("/agent/admin/api/quota", { method: "POST", headers: { ...jsonH, ...h }, body: qBody(n) });
+  const [q20, q40, q0, qDel] = [await qPost(20_000), await qPost(40_000), await qPost(100, {}), await req("/agent/admin/api/quota", { method: "DELETE", headers: { Cookie: cookie } })];
+  check("API hạn mức nhận danh sách lớp 20 KB, từ chối 40 KB (413), vẫn bắt đăng nhập (302) và chặn DELETE (403)", q20.status !== 413 && q20.status !== 403 && q40.status === 413 && q0.status === 302 && qDel.status === 403, [q20, q40, q0, qDel].map((r) => r.status).join("/"));
   const api1 = await req("/agent/vllm/v1/models", { headers: { Cookie: cookie } });
   const j1 = JSON.parse(api1.body || "{}");
   check("đã đăng nhập: API tới gateway; key do MÁY CHỦ gắn, Authorization bị gỡ, gửi kèm email người dùng", api1.status === 200 && j1.key === "testkey" && j1.auth === "" && j1.user === "lan@neu.edu.vn" && j1.uri === "/vllm/v1/models", JSON.stringify(j1));
