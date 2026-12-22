@@ -118,6 +118,45 @@ describe("đăng nhập SSO (OIDC + PKCE) với máy chủ giả", () => {
     expect(d.store.v).toBeNull();
   });
 
+  it("mất mạng lúc làm mới token: KHÔNG đăng xuất, giữ phiên đã lưu, có mạng lại thì chạy tiếp", async () => {
+    const clock = { t: Date.now() };
+    const d = deps({ clock });
+    let down: "" | "net" | "503" = "";
+    const real = d.fetch;
+    d.fetch = (async (...x: Parameters<typeof fetch>) => {
+      if (down === "net") throw new TypeError("fetch failed");
+      if (down === "503") return new Response("bảo trì", { status: 503 });
+      return real(...x);
+    }) as typeof fetch;
+    const a = new Auth(cfg(), d);
+    let changes = 0;
+    a.onChange(() => changes++);
+    await a.login();
+    changes = 0;
+    const first = await a.getBearer();
+    clock.t += 3500 * 1000; // còn ~100 giây: token cũ vẫn dùng được
+    for (const m of ["net", "503"] as const) {
+      down = m;
+      expect(await a.getBearer(), m).toBe(first);
+    }
+    clock.t += 3500 * 1000; // hết hạn hẳn
+    for (const m of ["net", "503"] as const) {
+      down = m;
+      expect(await a.getBearer(), m).toBeNull();
+      expect(a.status().signedIn, m).toBe(true);
+      expect(d.store.v, m).not.toBeNull();
+    }
+    // mở lại ứng dụng khi đang mất mạng: phiên đã ghi nhớ còn nguyên
+    const d2 = deps({ clock, store: d.store });
+    const real2 = d2.fetch;
+    d2.fetch = (async (...x: Parameters<typeof fetch>) => { if (down) throw new TypeError("fetch failed"); return real2(...x); }) as typeof fetch;
+    const b = new Auth(cfg(), d2);
+    expect((await b.init()).signedIn).toBe(true);
+    expect(changes).toBe(0);
+    down = "";
+    expect(await b.getBearer()).toBeTruthy();
+  });
+
   it("khôi phục phiên đã lưu lúc mở app; phiên hỏng/ngoài miền bị bỏ", async () => {
     const d = deps();
     await new Auth(cfg(), d).login();

@@ -154,8 +154,8 @@ export async function runSmoke(c: Ctx): Promise<number> {
     const userData = path.join(c.dir, "userData");
     const chats = await work.chatList();
     check("Work: cuộc trò chuyện được lưu sau mỗi lượt", chats.length >= 2, chats.map((x) => x.title).join(" | "));
-    const chatFiles = await fs.readdir(path.join(userData, "chats", "default"));
-    const mode = (await fs.stat(path.join(userData, "chats", "default", chatFiles[0]))).mode & 0o777;
+    const chatFiles = await fs.readdir(path.join(userData, "chats", "work", "default"));
+    const mode = (await fs.stat(path.join(userData, "chats", "work", "default", chatFiles[0]))).mode & 0o777;
     check("lịch sử lưu ở thư mục dữ liệu ứng dụng (quyền 600), không ghi vào thư mục dự án", chatFiles.length >= 2 && mode === 0o600 && !(await fs.readdir(c.workDir)).some((f) => f.includes("chat")), mode.toString(8));
     const created = await work.projectCreate({ name: "Hồ sơ smoke", instructions: "Luôn xưng hô trang trọng." });
     const stNew = await work.getState();
