@@ -1,5 +1,5 @@
 /*
- * Trang trí ngày lễ dùng chung, bản 24/12/2026 lần 6. Một tệp, không phụ thuộc, không gọi mạng ngoài.
+ * Trang trí ngày lễ dùng chung, bản 24/12/2026 lần 7. Một tệp, không phụ thuộc, không gọi mạng ngoài.
  * Sáu dịp: Tết Nguyên đán, 8/3, Quốc khánh 2/9, Trung thu, 20/11, Noel (đến hết 01/01). Tự bật, tự tắt theo giờ Việt Nam.
  * Gắn: <script src="/le-hoi.js" defer></script>. Tuỳ chọn trên thẻ script:
  *   data-events="noel,tet"      chỉ dùng các dịp này (noel, tet, 8-3, 2-9, trung-thu, 20-11)
@@ -344,7 +344,8 @@
     if (reduce || !q.n.animate) return;
     var tr = o.chieu === "trai", y = innerHeight * (o.y === undefined ? 0.2 : o.y), dy = innerHeight * (o.doc || 0), W = innerWidth, a = tr ? W + 20 : -w - 20, b = tr ? -w - 20 : W + 20, fr = [];
     for (var i = 0; i <= 24; i++) { var t = i / 24; fr.push({ transform: "translate(" + f(a + (b - a) * t) + "px," + f(y + dy * t + Math.sin(t * 6.283 * (o.song || 1)) * (o.nhun === undefined ? 14 : o.nhun)) + "px)" }); }
-    setTimeout(function () { if (!q.n.isConnected) return; q.n.style.visibility = ""; q.n.animate(fr, { duration: (o.giay || 12) * 1000 * (small ? 0.7 : 1), easing: "linear" }).onfinish = function () { q.n.style.visibility = "hidden"; }; }, sau);
+    clearTimeout(q.hen); if (q.anim) { q.anim.onfinish = null; q.anim.cancel(); q.anim = null; }
+    q.hen = setTimeout(function () { if (!q.n.isConnected) return; q.n.style.visibility = ""; q.anim = q.n.animate(fr, { duration: (o.giay || 12) * 1000 * (small ? 0.7 : 1), easing: "linear" }); q.anim.onfinish = function () { q.n.style.visibility = "hidden"; }; }, sau);
   }
   function placeLops() {
     if (!host || !lops.length) return;
@@ -377,7 +378,7 @@
       if (o.mo && show) moOK = true;
     });
     // Có vật mở thiệp riêng thì ẩn vật treo ở góc; vật đó khuất thì hiện lại để luôn tắt được trang trí.
-    if (orn && ev.orn === false) orn.style.visibility = moOK ? "hidden" : "";
+    if (orn && ev.orn === false) orn.style.visibility = moOK || (old < 4000 && lops.some(function (q) { return q.o.mo; })) ? "hidden" : ""; // chờ trang dựng xong, tránh nháy
   }
 
   function placeGarland() {
