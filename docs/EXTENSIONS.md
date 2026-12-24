@@ -105,4 +105,4 @@ Tên áp dụng cho: giao diện, hướng dẫn và bài học, lời nhắc c�
 
 ## Script riêng của nơi triển khai (bản web)
 
-Đặt `NEU_WEB_EXTRA_SCRIPT=<đường dẫn từ gốc kho>` lúc dựng web: tệp `.js` (và `.css` cùng tên nếu có) được chép vào bản dựng và gắn vào `index.html`. Không đặt thì trang giữ nguyên; CSP không đổi nên chỉ chạy được tệp cùng nguồn. Bản của Trường dùng nó cho trang trí ngày lễ (`deploy/web-extra/le-hoi.js`, bật trong `deploy.yml`).
+Đặt `NEU_WEB_EXTRA_SCRIPT=<đường dẫn từ gốc kho>` (nhiều tệp thì cách nhau dấu phẩy) lúc dựng web: tệp `.js` (và `.css` cùng tên nếu có) được chép vào bản dựng và gắn vào `index.html`. Không đặt thì trang giữ nguyên; CSP không đổi nên chỉ chạy được tệp cùng nguồn. Bản của Trường dùng nó cho trang trí ngày lễ (`deploy/web-extra/`: `le-hoi.js` là tệp dùng chung của các hệ thống, đừng sửa; `le-hoi-rieng.js` là bộ hình của NEU Agent; bật trong `deploy.yml`).
