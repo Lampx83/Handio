@@ -1043,6 +1043,7 @@ export class Agent {
   /** Số lần công cụ lỗi liên tiếp (mọi công cụ; trừ chương trình người dùng chạy hỏng và bị từ chối quyền). */
   private mistakes = 0;
   private nudges = 0;
+  private cutNudged = false;
   private pageChecks = 0;
   private flowNudged = false;
   private lastReminder = 0;
@@ -1512,6 +1513,7 @@ export class Agent {
     this.filesChecked = this.reviewed = false;
     if (this.depth === 0) await s.loadWindow();
     this.nudges = 0;
+    this.cutNudged = false;
     this.pageChecks = 0;
     this.flowNudged = false;
     this.pruneNoted = false;
@@ -1578,6 +1580,15 @@ export class Agent {
             if (fb.startsWith("Người dùng chưa duyệt")) continue;
           }
           if (this.depth === 0 && s.queue.length) continue; // người dùng vừa nhắn thêm: trả lời luôn trong lượt này
+          if (resp.finish === "length" && this.depth === 0 && !this.cutNudged && s.turnLog.lastEdit === 0 && (namedFiles(userText).length > 0 || /(?<![\p{L}])(tệp|tập tin|file|word|excel|powerpoint|slide|poster|trang web|website)(?![\p{L}])/iu.test(userText)) && !signal?.aborted) {
+            // nghĩ thành lời đến hết độ dài mà chưa làm gì: giữ phần đầu và cuối của nháp, cho suy luận riêng rồi bắt tay làm
+            this.cutNudged = true;
+            this.fixing = true;
+            msg.content = resp.content.slice(0, 1200) + "\n… (đã lược phần nháp)\n" + resp.content.slice(-400);
+            s.emit({ type: "notice", level: "info", text: "Agent nghĩ quá dài mà chưa làm, đang làm lại gọn hơn…" });
+            this.messages.push({ role: "user", content: "[Hệ thống] Câu trả lời đã hết độ dài mà việc chưa xong. Đừng viết quá trình thử hay suy luận ra câu trả lời. Chốt phương án, rồi gọi công cụ để tạo hoặc sửa tệp ngay (việc dài thì chia từng phần); xong mới báo cáo ngắn." });
+            continue;
+          }
           if (resp.finish === "length") s.emit({ type: "notice", level: "warn", text: "Câu trả lời bị cắt do hết độ dài tối đa." });
           if (this.depth === 0 && s.hooks) {
             const hr = await s.hooks.run("Stop", { prompt: userText }, signal);
