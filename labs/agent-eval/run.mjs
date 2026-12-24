@@ -13,7 +13,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "handio-agent-eval-build-"));
 const bundle = path.join(tmp, "cli.mjs");
-await build({ entryPoints: [path.join(here, "cli.ts")], outfile: bundle, bundle: true, platform: "node", format: "esm", target: "node22", logLevel: "error", external: ["electron"], banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" } });
+await build({ entryPoints: [path.join(here, "cli.ts")], outfile: bundle, bundle: true, platform: "node", format: "esm", target: "node22", logLevel: "error", external: ["electron", "@aws-sdk/client-s3"], banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" } });
 const { main } = await import(pathToFileURL(bundle).href);
 const code = await main(process.argv.slice(2), root);
 fs.rmSync(tmp, { recursive: true, force: true });
