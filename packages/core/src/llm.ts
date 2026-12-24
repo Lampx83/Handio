@@ -68,6 +68,8 @@ export interface ChatOptions {
   thinking?: boolean;
   /** Trần token suy luận (vLLM `thinking_token_budget`); máy chủ không hỗ trợ thì tự bỏ. */
   thinkingBudget?: number;
+  /** Ép câu trả lời theo khuôn JSON (response_format json_schema); máy chủ không hỗ trợ thì tự bỏ. */
+  jsonSchema?: Record<string, unknown>;
   onContent?: (t: string) => void;
   onReasoning?: (t: string) => void;
   onFirst?: () => void;
@@ -222,6 +224,7 @@ export class LlmClient {
   onQuota?: (q: QuotaInfo) => void;
   /** Máy chủ (địa chỉ) đã từ chối `thinking_token_budget`. */
   private noThinkBudget = new Set<string>();
+  private noJsonSchema = new Set<string>();
   private windows = new Map<string, number>();
   private windowRetry = new Map<string, number>();
   constructor(private getConfig: () => LlmConfig, private fetchImpl: typeof fetch = (...a) => fetch(...a)) {}
@@ -331,6 +334,7 @@ export class LlmClient {
     }
     if ((o.thinking ?? c.thinking) && o.thinkingBudget && o.thinkingBudget <= 1024 && this.noThinkBudget.has(c.baseUrl)) body.chat_template_kwargs = { enable_thinking: false };
     if (body.chat_template_kwargs && (o.thinking ?? c.thinking) && o.thinkingBudget && !this.noThinkBudget.has(c.baseUrl)) body.thinking_token_budget = o.thinkingBudget;
+    if (o.jsonSchema && !this.noJsonSchema.has(c.baseUrl)) body.response_format = { type: "json_schema", json_schema: { name: "ket_qua", schema: o.jsonSchema, strict: true } };
     let payload = JSON.stringify(body);
     const retries = o.retries ?? 6;
     const notify = o.notify ?? (() => undefined);
@@ -355,6 +359,12 @@ export class LlmClient {
           this.noThinkBudget.add(c.baseUrl);
           delete body.thinking_token_budget;
           if (o.thinkingBudget! <= 1024) body.chat_template_kwargs = { enable_thinking: false }; // tự bật mà không giới hạn được thì thôi, kẻo nghĩ rất lâu
+          payload = JSON.stringify(body);
+          continue;
+        }
+        if ((resp.status === 400 || resp.status === 422) && "response_format" in body && /response_format|json_schema|structured|guided|grammar/i.test(text)) {
+          this.noJsonSchema.add(c.baseUrl);
+          delete body.response_format;
           payload = JSON.stringify(body);
           continue;
         }

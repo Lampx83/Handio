@@ -44,6 +44,18 @@ describe("gửi trần suy luận tới máy chủ", () => {
     await c.chat([], { thinking: true, thinkingBudget: 4096 });
     expect(bodies.at(-1)).toMatchObject({ chat_template_kwargs: { enable_thinking: true } });
   });
+  it("ép khuôn JSON; máy chủ không hiểu thì gửi lại không có khuôn và nhớ cho lần sau", async () => {
+    const bodies: any[] = [];
+    const f = (async (_u: string, init: any) => {
+      const b = JSON.parse(init.body);
+      bodies.push(b);
+      return "response_format" in b ? new Response('{"message":"response_format is not supported"}', { status: 400 }) : ok();
+    }) as unknown as typeof fetch;
+    const c = new LlmClient(cfg, f);
+    await c.chat([], { jsonSchema: { type: "object" } });
+    await c.chat([], { jsonSchema: { type: "object" } });
+    expect(bodies.map((b) => b.response_format?.json_schema.schema)).toEqual([{ type: "object" }, undefined, undefined]);
+  });
   it("không suy luận thì không gửi trần", async () => {
     let body: any;
     await new LlmClient(cfg, (async (_u: string, i: any) => ((body = JSON.parse(i.body)), ok())) as unknown as typeof fetch).chat([], { thinking: false, thinkingBudget: 500 });

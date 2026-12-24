@@ -33,6 +33,18 @@ Answer with JSON only, in Vietnamese, checks in order, each text under 20 words:
 {"checks":[{"yc":"requirement","thay":"what the file actually has","ok":true}],"problems":["each failed check: exact place and what it should be"]}
 "problems" has at most 5 items, most serious first; empty when every check is ok.`;
 
+const text = (maxLength: number) => ({ type: "string", maxLength });
+/** Khuôn trả lời: không có khuôn thì khi trần suy luận cắt ngang, mô hình viết tiếp phần nháp vào câu trả lời tới hết chỗ, không kịp ghi kết quả. */
+export const REVIEW_SCHEMA = {
+  type: "object",
+  properties: {
+    checks: { type: "array", maxItems: 24, items: { type: "object", properties: { yc: text(160), thay: text(200), ok: { type: "boolean" } }, required: ["yc", "thay", "ok"], additionalProperties: false } },
+    problems: { type: "array", maxItems: 5, items: text(300) },
+  },
+  required: ["checks", "problems"],
+  additionalProperties: false,
+};
+
 const clip = (s: string, n: number): string => (s.length <= n ? s : s.slice(0, n) + `\n[… phần sau bị cắt, còn ${s.length - n} ký tự: KHÔNG kết luận gì về phần này]`);
 
 /** Mô hình đếm rất kém: đưa sẵn số đo để soát các yêu cầu "bao nhiêu từ, mấy mục". */

@@ -75,6 +75,11 @@ describe("hàm thuần", () => {
     expect(parseReview('Kết quả:\n```json\n{"problems":["Sai tổng ở dòng 3"]}\n```')).toEqual(["Sai tổng ở dòng 3"]);
     expect(parseReview("ok")).toEqual([]);
   });
+  it("lượt soát ép trả lời theo khuôn JSON", async () => {
+    const m = await makeController([write("ghi-chu.md", "x"), { text: "Xong." }], opt(() => '{"checks":[],"problems":[]}'));
+    await m.c.send(ASK);
+    expect(m.llm.reviews[0].opts.jsonSchema).toMatchObject({ required: ["checks", "problems"] });
+  });
   it("parseReview: trả lời bị cắt giữa chừng vẫn lấy các mục không đạt đã soát xong", () => {
     const cut = '{"checks":[{"yc":"đủ 3 mục","thay":"có 3 mục","ok":true},{"yc":"dài 180–260 từ","thay":"128 từ","ok":false},{"yc":"câu cuối là';
     expect(parseReview(cut)).toEqual(["dài 180–260 từ: 128 từ"]);

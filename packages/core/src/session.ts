@@ -4,7 +4,7 @@ import { pageTools, parsePageSteps } from "./page-check";
 import { brandText } from "./brand";
 import type { Env, PageStep } from "./env";
 import { THINK_AUTO, thinkBudget } from "./effort";
-import { namedFiles, parseReview, reviewPrompt } from "./reviewer";
+import { REVIEW_SCHEMA, namedFiles, parseReview, reviewPrompt } from "./reviewer";
 import { extOf, formatSections, isOfficeFile, readDocumentSections } from "./office/readdoc";
 import { classifyPrompt, type TaskKind } from "./task-profile";
 import { LlmClient, LlmError, type ChatMessage, type ChatResult, type ToolSchema } from "./llm";
@@ -1315,7 +1315,7 @@ export class Agent {
     const timer = setTimeout(onStop, 90_000);
     try {
       const maxChars = Math.floor(Math.min(48_000, (s.ctxLimit() - 4000) * s.deltaCharsPerToken * 0.7));
-      const r = await s.o.llm.chat(reviewPrompt({ requests, added: this.asks.slice(1), files, sources, report, omitted }, maxChars), { maxTokens: 2048 + THINK_AUTO, temperature: 0.1, thinking: true, thinkingBudget: THINK_AUTO, signal: stop.signal, retries: 0, serverRetries: 0 });
+      const r = await s.o.llm.chat(reviewPrompt({ requests, added: this.asks.slice(1), files, sources, report, omitted }, maxChars), { maxTokens: 2048 + THINK_AUTO, temperature: 0.1, thinking: true, thinkingBudget: THINK_AUTO, jsonSchema: REVIEW_SCHEMA, signal: stop.signal, retries: 0, serverRetries: 0 });
       s.promptTokens += r.usage.prompt_tokens ?? 0;
       s.completionTokens += r.usage.completion_tokens ?? 0;
       s.cachedTokens += r.usage.prompt_tokens_details?.cached_tokens ?? 0;
