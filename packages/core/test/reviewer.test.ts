@@ -23,6 +23,8 @@ describe("người soát độc lập", () => {
     expect(llm.calls[2].messages.at(-1)!.content).toContain("Thiếu mục Nội dung và Kết luận");
     expect(new TextDecoder().decode(await env.readBytes("/ws/ghi-chu.md"))).toContain("# Kết luận");
     expect(notes(events)).toMatch(/Soát lại.*1 điểm/);
+    expect(notes(events)).toMatch(/vẫn còn điểm bạn nên xem:[\s\S]*Thiếu mục Nội dung/); // còn lỗi thì nói thẳng, không sửa vòng hai
+    expect(llm.calls).toHaveLength(4);
   });
   it("agent không sửa gì sau góp ý: không soát lại", async () => {
     const m = await makeController([write("ghi-chu.md", "x"), { text: "Xong." }, { text: "Góp ý không đúng, giữ nguyên." }], opt(() => '{"problems":["Sai gì đó"]}'));

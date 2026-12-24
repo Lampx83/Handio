@@ -1287,7 +1287,7 @@ export class Agent {
   /** Yêu cầu của lượt này (gồm lời nhắn gửi giữa lượt) và hai lượt trước: giữ riêng vì hội thoại có thể bị tóm tắt giữa chừng. */
   private asks: string[] = [];
   private before: string[] = [];
-  /** Một lần gọi riêng đối chiếu yêu cầu gốc với nội dung thật của tệp; sửa theo góp ý xong thì soát lại đúng một lần nữa (sửa vội hay làm hỏng chỗ khác). Trả lời nhắc sửa, hoặc null (đạt, đã tắt, hoặc người soát hỏng). */
+  /** Một lần gọi riêng đối chiếu yêu cầu gốc với nội dung thật của tệp; sửa theo góp ý xong thì soát lại một lần nữa (sửa vội hay làm hỏng chỗ khác), còn lỗi thì báo người dùng chứ không sửa vòng hai. Trả lời nhắc sửa, hoặc null (đạt, đã tắt, hoặc người soát hỏng). */
   private async independentReview(report: string, signal?: AbortSignal): Promise<string | null> {
     const s = this.s;
     if (this.clean || this.reviews >= 2 || (this.reviews === 1 && s.turnLog.lastEdit <= this.reviewedAt) || s.o.getSettings().review === false || this.tokNudged || !s.turnLog.lastEdit || this.task.chars < 40) return null;
@@ -1352,6 +1352,11 @@ export class Agent {
     }
     if (!problems.length) return null;
     this.clean = false;
+    if (this.reviews >= 2) {
+      // bộ đo thật: sửa vòng hai không cứu được lượt nào (0/8) mà tốn thêm vài phút. Nói thẳng cho người dùng chỗ còn nghi ngờ thay vì sửa tiếp
+      s.emit({ type: "notice", level: "warn", text: `Đã sửa một lần nhưng soát lại vẫn còn điểm bạn nên xem:\n${problems.map((p, i) => `${i + 1}. ${p}`).join("\n")}` });
+      return null;
+    }
     s.emit({ type: "notice", level: "info", text: `Soát lại thấy ${problems.length} điểm cần xem, đang xử lý…` });
     return `[Hệ thống] Một người soát độc lập đã đối chiếu tệp của bạn với yêu cầu và nêu:\n${problems.map((p, i) => `${i + 1}. ${p}`).join("\n")}\nKiểm từng điểm với nguồn và yêu cầu: điểm nào đúng thì sửa ngay trong tệp, điểm nào sai thì bỏ qua. Xong thì báo cáo lại kết quả cuối cho người dùng (ngắn, đầy đủ, không nhắc tới người soát).`;
   }
