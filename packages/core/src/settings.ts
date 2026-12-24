@@ -61,6 +61,7 @@ export function normalizeSettings(raw: Partial<Settings> | null | undefined, def
   if (r.mode === "default" && defaults.mode && defaults.mode !== "default") s.mode = defaults.mode;
   if (!MODES.includes(s.mode)) s.mode = "default";
   s.baseUrl = String(s.baseUrl || defaults.baseUrl || DEFAULT_SETTINGS.baseUrl).replace(/\/+$/, "");
+  if (s.autoThink !== undefined && typeof s.autoThink !== "boolean") delete s.autoThink;
   s.maxSteps = Math.max(1, Math.min(Number(s.maxSteps) || 40, 200));
   s.contextTokens = Math.max(4096, Number(s.contextTokens) || 32768);
   return s;

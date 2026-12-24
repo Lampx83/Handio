@@ -553,10 +553,14 @@ export class LocalController implements AgentController {
   /** `/effort`: bật/tắt suy luận sâu (mô hình “nghĩ” trước khi trả lời: kỹ hơn nhưng chậm hơn). */
   private async effortCommand(arg?: string): Promise<void> {
     const note = (text: string, level: "info" | "warn" = "info") => this.fire({ type: "notice", level, text });
-    if (arg === undefined) return note(`Suy luận sâu: ${this.settings.thinking ? "bật (high)" : "tắt (low)"}. Dùng /effort high hoặc /effort low. Thêm “ultrathink” vào một prompt để chỉ bật cho lượt đó.`);
+    if (arg === undefined) return note(`Suy luận: ${this.settings.thinking ? "luôn bật (high)" : this.settings.autoThink === false ? "tắt (low)" : "tự bật khi việc khó (auto)"}. Dùng /effort auto, /effort high hoặc /effort low. Thêm “ultrathink” vào một prompt để chỉ bật cho lượt đó.`);
+    if (arg === "auto") {
+      await this.saveSettings({ thinking: false, autoThink: true });
+      return note("Tự suy luận khi việc khó hoặc khi bị kẹt; câu ngắn trả lời ngay.");
+    }
     const on = ["high", "max", "on", "bat", "bật"].includes(arg);
-    if (!on && !["low", "medium", "off", "tat", "tắt"].includes(arg)) return note("Dùng: /effort high (suy luận sâu) hoặc /effort low.", "warn");
-    await this.saveSettings({ thinking: on });
+    if (!on && !["low", "medium", "off", "tat", "tắt"].includes(arg)) return note("Dùng: /effort auto, /effort high (luôn suy luận sâu) hoặc /effort low.", "warn");
+    await this.saveSettings({ thinking: on, autoThink: false });
     note(on ? "Đã bật suy luận sâu: trả lời kỹ hơn nhưng chậm hơn." : "Đã tắt suy luận sâu.");
   }
 

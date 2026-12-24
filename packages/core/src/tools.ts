@@ -63,6 +63,8 @@ export interface ToolContext {
   todos: Todo[];
   onTodos?: (t: Todo[]) => void;
   signal?: AbortSignal;
+  /** Độ dài tối đa của kết quả gửi cho mô hình. Công cụ đọc tự dừng trước mức này để dòng "đọc tiếp bằng offset" không bị cắt mất. */
+  maxOut?: number;
   /** Quản lý lệnh chạy nền của phiên (nếu nơi chạy hỗ trợ). */
   procs?: ProcessManager;
 }
@@ -220,6 +222,11 @@ export async function similarPaths(ctx: ToolContext, abs: string): Promise<strin
     return "";
   }
 }
+
+/** Bộ đọc Word/Excel/PowerPoint/PDF do office/tools.ts đăng ký (tools.ts không import ngược lại office). Khoá theo môi trường. */
+type OfficeReader = (ctx: ToolContext, a: any) => Promise<string>;
+const officeReaders = new WeakMap<object, OfficeReader>();
+export const registerOfficeReader = (env: object, fn: OfficeReader): void => void officeReaders.set(env, fn);
 
 export async function readText(ctx: ToolContext, p: string): Promise<string> {
   const data = await ctx.env.readBytes(p);
@@ -445,6 +452,9 @@ export function builtinTools(env: Env): Tool[] {
         const st = await ctx.env.stat(p);
         if (!st) throw new ToolError(`Không có file ${a.path}.${await similarPaths(ctx, p)}`, "not_found");
         if (st.isDir) throw new ToolError(`${a.path} là thư mục; dùng list_dir.`, "wrong_type");
+        // mô hình hay gọi nhầm read_file cho tệp văn phòng: đọc luôn thay vì bắt gọi lại bằng read_document (offset ở đây là số dòng nên bỏ qua)
+        const office = /\.(docx|xlsx|xlsm|pptx|pdf)$/i.test(p) ? officeReaders.get(ctx.env) : undefined;
+        if (office) return office(ctx, { path: a.path });
         const text = await readText(ctx, p);
         ctx.readFiles.set(p, st.mtimeMs);
         const lines = text.split("\n");
@@ -452,8 +462,16 @@ export function builtinTools(env: Env): Tool[] {
         if (!lines.length) return "(file rỗng)";
         const offset = Math.max(1, Math.floor(Number(a.offset) || 1));
         const limit = Math.max(1, Math.min(Math.floor(Number(a.limit) || MAX_READ_LINES), MAX_READ_LINES));
-        const chunk = lines.slice(offset - 1, offset - 1 + limit);
-        let body = chunk.map((l, i) => `${String(offset + i).padStart(6)}\t${l.length <= MAX_LINE_CHARS ? l : l.slice(0, MAX_LINE_CHARS) + "…"}`).join("\n");
+        const room = (ctx.maxOut ?? Infinity) - 200;
+        const chunk: string[] = [];
+        for (let i = 0, size = 0; i < limit && offset - 1 + i < lines.length; i++) {
+          const l = lines[offset - 1 + i];
+          const row = `${String(offset + i).padStart(6)}\t${l.length <= MAX_LINE_CHARS ? l : l.slice(0, MAX_LINE_CHARS) + "…"}`;
+          size += row.length + 1;
+          if (chunk.length && size > room) break;
+          chunk.push(row);
+        }
+        let body = chunk.join("\n");
         const end = offset - 1 + chunk.length;
         if (end < lines.length) body += `\n… (còn ${lines.length - end} dòng; đọc tiếp bằng offset=${end + 1})`;
         return body;

@@ -3,6 +3,8 @@ import { parseToolArgs } from "./json-args";
 import { pageTools, parsePageSteps } from "./page-check";
 import { brandText } from "./brand";
 import type { Env, PageStep } from "./env";
+import { THINK_AUTO, thinkBudget } from "./effort";
+import { classifyPrompt, type TaskKind } from "./task-profile";
 import { LlmClient, LlmError, type ChatMessage, type ChatResult, type ToolSchema } from "./llm";
 import { loadDesignMd } from "./design-md";
 import { expandCommand, loadAgents, loadCommands, loadDirMemory, loadMemory, loadRules, loadSkills, ruleMatches, type CustomCommand, type CustomSkill, type Rule } from "./memory";
@@ -62,6 +64,8 @@ const BULKY_ARGS = new Set(["write_file", "edit_file", "create_docx", "create_xl
 const prunedArgNote = (n: number) => `[${n} ký tự đã ghi vào tệp; lược bớt khỏi lịch sử để tiết kiệm ngữ cảnh, đọc lại bằng read_file nếu cần]`;
 const PRUNED_ARG_RE = /ký tự đã ghi vào tệp; lược bớt khỏi lịch sử/;
 const MAX_TOOL_CHARS = 12000;
+const DEFAULT_CTX = 32768;
+const AUTO_CTX_MAX = 65536;
 /** Số tin nhắn cũ tối đa giữ lại sau các lần tóm tắt (đủ cho phiên rất dài, không phình mãi). */
 const ARCHIVE_MAX = 3000;
 /** Hạn chờ người dùng trả lời một câu hỏi của `ask_user` (không ai trả lời thì agent tự quyết, không treo phiên). */
@@ -538,9 +542,25 @@ export class Session {
   deltaCharsPerToken = 2.5;
   /** Giới hạn ngữ cảnh thật máy chủ báo trong lỗi 400 (0 = chưa biết); nhỏ hơn cài đặt thì dùng số này. */
   serverCtx = 0;
+  /** Cửa sổ thật máy chủ báo ở /models (0 = chưa biết). */
+  private window = 0;
+  async loadWindow(): Promise<void> {
+    const llm = this.o.llm as LlmClient & { contextWindow?: LlmClient["contextWindow"] };
+    if (!llm.contextWindow) return;
+    this.window = await Promise.race([llm.contextWindow(this.ctx.signal), new Promise<number>((r) => setTimeout(() => r(this.window), 4000))]);
+  }
+  /**
+   * 32768 là mặc định cũ, đã nằm trong cài đặt đã lưu của mọi người: coi là "tự động", theo cửa sổ thật của máy chủ (trần AUTO_CTX_MAX để không
+   * đốt hạn mức). Người dùng đặt số khác thì tôn trọng, nhưng không vượt máy chủ.
+   */
   ctxLimit(): number {
-    const c = this.o.getSettings().contextTokens || 32768;
+    const set = this.o.getSettings().contextTokens || DEFAULT_CTX;
+    const c = set === DEFAULT_CTX && this.window ? Math.min(this.window, AUTO_CTX_MAX) : this.window ? Math.min(set, this.window) : set;
     return this.serverCtx > 0 && this.serverCtx < c ? this.serverCtx : c;
+  }
+  /** Độ dài tối đa của một kết quả công cụ gửi cho mô hình: cửa sổ rộng thì cho đọc nhiều hơn mỗi lần. */
+  toolCharLimit(): number {
+    return this.ctxLimit() >= 60_000 ? 2 * MAX_TOOL_CHARS : MAX_TOOL_CHARS;
   }
 
   track(usage: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } }, chars: number): void {
@@ -566,7 +586,7 @@ export class Session {
       { name: "memory", description: "Các tệp hướng dẫn đang nạp (AGENTS.md, quy tắc…)" },
       { name: "branch", description: "Tách nhánh: sao chép hội thoại sang cuộc trò chuyện mới để thử hướng khác" },
       { name: "usage", description: "Token đã dùng trong phiên và hạn mức hôm nay" },
-      { name: "effort", description: "Mức suy luận: /effort high (suy luận sâu) | low; thêm “ultrathink” vào prompt để chỉ bật cho lượt đó" },
+      { name: "effort", description: "Mức suy luận: /effort auto (tự bật khi việc khó) | high (luôn suy luận sâu) | low; thêm “ultrathink” vào prompt để chỉ bật cho lượt đó" },
       { name: "context", description: "Ngữ cảnh đang dùng vào việc gì" },
       { name: "status", description: "Mô hình, chế độ, thư mục, ngữ cảnh" },
       ...(this.profile === "code" ? [{ name: "diff", description: "Xem các tệp agent đã thay đổi" }, { name: "rewind", description: "Quay lại một lượt trước (hội thoại + tệp)" }] : []),
@@ -1389,6 +1409,12 @@ export class Agent {
     this.obsSeen = new Map();
     this.undoMark = s.ctx.undoStack.length;
     this.mistakes = 0;
+    const cls = classifyPrompt(userText);
+    this.task = { kind: cls.kind, redo: cls.redoCue && this.messages.length > 1, chars: userText.length };
+    this.firstCall = true;
+    this.fixing = this.skipThink = false;
+    this.autoThinks = this.failsInRow = 0;
+    if (this.depth === 0) await s.loadWindow();
     this.nudges = 0;
     this.pageChecks = 0;
     this.flowNudged = false;
@@ -1440,6 +1466,13 @@ export class Agent {
         if (resp.content.trim()) final = resp.content.trim();
         s.emit({ type: "message_end", depth: this.depth, text: resp.content });
 
+        if (!resp.toolCalls.length && !resp.content.trim() && this.thought) {
+          // nghĩ xong mà không nói cũng không làm gì (hết trần suy luận giữa chừng): làm lại bước này, trả lời thẳng
+          this.thought = false;
+          this.skipThink = true;
+          this.messages.pop();
+          continue;
+        }
         if (!resp.toolCalls.length) {
           if (this.depth === 0 && s.mode === "plan" && resp.content.trim()) {
             // mô hình in kế hoạch ra văn bản thay vì gọi exit_plan_mode: vẫn xin người dùng duyệt
@@ -1523,6 +1556,7 @@ export class Agent {
    */
   private watch(name: string, key: string, result: string): string {
     const { ok, kind } = this.lastRes;
+    this.failsInRow = ok ? 0 : kind === "denied" ? this.failsInRow : this.failsInRow + 1;
     const h = this.hist;
     h.push(key);
     if (h.length > 12) h.shift();
@@ -1635,6 +1669,16 @@ export class Agent {
     }
   }
 
+  // trạng thái để quyết định có suy luận ở lần gọi kế tiếp không (xem effort.ts)
+  private task: { kind: TaskKind; redo: boolean; chars: number } = { kind: "other", redo: false, chars: 0 };
+  private firstCall = false;
+  private fixing = false;
+  private skipThink = false;
+  private autoThinks = 0;
+  private thought = false;
+  /** Số thao tác lỗi liên tiếp, tính cả chương trình chạy hỏng (khác `mistakes`: chỉ đếm lỗi do gọi sai). */
+  private failsInRow = 0;
+
   /** Số lần mô hình bị ngắt vì lặp một đoạn văn trong lượt này. */
   private repeats = 0;
   /** Lý do dừng của lần gọi mô hình gần nhất ("length" = hết độ dài đầu ra, lời gọi công cụ có thể bị cắt giữa chừng). */
@@ -1667,7 +1711,14 @@ export class Agent {
     const system = s.systemPrompt(this.def, this.depth);
     const settings = s.o.getSettings();
     const notify = (text: string) => s.emit({ type: "notice", level: "warn", text });
-    const think = !!settings.thinking || (this.depth === 0 && s.ultrathink);
+    const auto = this.depth === 0 && !noTools && settings.autoThink !== false && !this.skipThink;
+    let budget = thinkBudget({ forced: !!settings.thinking || (this.depth === 0 && s.ultrathink), auto, first: this.firstCall, ...this.task, failing: this.failsInRow >= 2, fixing: this.fixing, used: this.autoThinks });
+    if (budget === THINK_AUTO && this.outputBudget(system, tools) < 4096) budget = 0; // gần hết chỗ: để dành cho câu trả lời
+    const think = budget > 0;
+    if (think && budget === THINK_AUTO) this.autoThinks++;
+    this.firstCall = this.fixing = this.skipThink = false;
+    this.thought = think && budget === THINK_AUTO;
+    if (think) this.failsInRow = 0;
     let resp: ChatResult | null = null;
     // ngắt sớm khi mô hình cứ lặp lại một đoạn văn (vòng lặp sinh chữ tiêu hết token mà không tiến triển)
     const guard = new AbortController();
@@ -1697,6 +1748,7 @@ export class Agent {
           tools,
           signal: guard.signal,
           thinking: think,
+          ...(think ? { thinkingBudget: budget } : {}),
           maxTokens: budgetFix || this.outputBudget(system, tools),
           notify,
           onContent: (t) => {
@@ -1713,7 +1765,7 @@ export class Agent {
         }
         if (e instanceof LlmError && e.kind === "context") {
           const d = e.detail ?? {};
-          if (d.limit && d.limit < (settings.contextTokens || 32768)) s.serverCtx = d.limit;
+          if (d.limit && d.limit < s.ctxLimit()) s.serverCtx = d.limit;
           if (d.prompt) this.anchor = { tokens: d.prompt, chars: this.promptChars() }; // số token thật: ước lượng lần sau khớp
           // lời nhắc vẫn vừa, chỉ max_tokens xin quá tay: thử lại ngay với đúng phần còn trống, không cần tóm tắt (mất chi tiết)
           if (!fixed && d.limit && d.prompt && d.limit - d.prompt - 64 >= 1024) {
@@ -1848,6 +1900,7 @@ export class Agent {
     let errKind: string | undefined;
     let result: string;
     const undoBefore = s.ctx.undoStack.length;
+    s.ctx.maxOut = s.toolCharLimit();
     try {
       // lệnh bash có thể ghi file: chụp trước/sau để đưa vào "Thay đổi" (bỏ qua lệnh chỉ-đọc cho nhanh)
       const segs = name === "bash" ? parseCommand(String(args.command ?? ""), shellOf(s.o.env)) : null;
@@ -1872,7 +1925,8 @@ export class Agent {
       }
     }
     result = String(result);
-    if (result.length > MAX_TOOL_CHARS) result = result.slice(0, MAX_TOOL_CHARS) + `\n… (đã cắt bớt ${result.length - MAX_TOOL_CHARS} ký tự)`;
+    const cap = s.toolCharLimit();
+    if (result.length > cap) result = result.slice(0, cap) + `\n… (đã cắt bớt ${result.length - cap} ký tự)`;
     this.done(tc, name, ok, result, ok ? undefined : errKind);
     s.noteTool(name, ok && !(name === "bash" && /\[(mã thoát [1-9]\d*|Hết thời gian)/.test(result.slice(-80))), s.ctx.undoStack.length > undoBefore, name === "bash" && !!(args as { background?: unknown }).background, { file: target.abs, pageClean: name === "check_page" && /KẾT QUẢ: ổn/.test(result), page: name === "check_page" && ok ? pageNote(args, result) : undefined });
     if (ok && (tool.kind === "net" || tool.kind === "mcp") && !s.perms.tainted) {

@@ -61,7 +61,7 @@ describe("tab Code: /plan, /memory, /usage, /effort, ultrathink, dán ảnh, s�
   it("/effort bật/tắt suy luận sâu; ultrathink chỉ bật cho đúng một lượt", async () => {
     const { c, llm, events } = await makeController([{ text: "ok" }]);
     await c.send("/effort");
-    expect(notices(events).at(-1)).toContain("tắt");
+    expect(notices(events).at(-1)).toContain("tự bật khi việc khó");
     await c.send("hãy ultrathink về cách sắp xếp");
     expect(llm.calls[0].opts.thinking).toBe(true);
     await c.send("câu thường");

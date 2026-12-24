@@ -7,9 +7,11 @@ import { docxToMarkdown } from "./docx-read";
 import { combineDocx, fileNames, fillTemplate, loadMergeData, MERGE_MAX, planMerge, templatePlaceholders, type MergePlan, type Template } from "./merge";
 import { countsLine, PII_LABEL, redactDocument, scanDocumentPii, type PiiType } from "./pii";
 import { planPivot } from "./pivot";
+import { decodeText, detectDelimiter, parseDelimited } from "./csv";
+import { formatStats, tableStats, type StatsQuery } from "./table-stats";
 import { extOf, isReadableDocument } from "./readdoc";
 import { readPptx } from "./pptx";
-import { editXlsx } from "./xlsx";
+import { editXlsx, readXlsxGrid } from "./xlsx";
 import { jsonArg, kb, loadBinary, outlinePreview, prepareWrite, reportOf } from "./tools";
 
 const S = { type: "string" } as const;
@@ -220,6 +222,35 @@ export function workTools(_env: Env): Tool[] {
         pushUndo(ctx, dest.abs, old);
         const left = await scanDocumentPii(r.bytes, outExt, 0).catch(() => null);
         return `Đã tạo ${relPath(ctx, dest.abs)} (${kb(r.bytes.length)}): đã che ${countsLine(r.counts)}. Bản gốc không đổi.\nQuét lại bản mới: ${left ? (left.total ? `còn ${left.total} chỗ (${countsLine(left.counts)})` : "không còn dữ liệu cá nhân nhận ra được") : "không quét lại được"}.\nLưu ý: tên người, địa chỉ, ngày sinh KHÔNG được che tự động; hãy đọc lại trước khi gửi.${ext === ".xlsx" || ext === ".xlsm" ? "\nExcel: biểu đồ/pivot trong tệp gốc có thể mất ở bản sao." : ""}`;
+      },
+    },
+    {
+      name: "table_stats", kind: "read", readonly: true, pathArg: "path",
+      description: "Compute exact numbers from a table file (.csv, .tsv, .xlsx): sum, avg, count, min, max; for the whole table or per group (group_by), with filters (where). ALWAYS use this instead of adding or counting by yourself. Examples: total per region: group_by ['khu_vuc'], values [{column:'so_tien', agg:'sum'}]; how many students have score >= 8: values [{agg:'count'}], where [{column:'diem', op:'>=', value:8}]. Column names ignore case and Vietnamese accents. Read-only: write the returned numbers into your deliverable (or use live Excel formulas when the source is an Excel file).",
+      parameters: { type: "object", properties: { path: S, sheet: { type: "string", description: "Excel sheet name or number (default: first)" }, group_by: { type: "array", items: S }, values: { type: "array", items: { type: "object", properties: { column: S, agg: { type: "string", enum: ["sum", "avg", "count", "min", "max"] } }, required: ["agg"] } }, where: { type: "array", items: { type: "object", properties: { column: S, op: { type: "string", enum: ["=", "!=", ">", ">=", "<", "<=", "contains"] }, value: { type: ["string", "number"] } }, required: ["column", "op", "value"] } }, sort: { type: "string", enum: ["asc", "desc"], description: "sort groups by the first measure" }, limit: { type: "integer", description: "show only the first N groups" } }, required: ["path", "values"] },
+      summarize: (a) => String(a.path ?? ""),
+      async run(ctx, a) {
+        const { bytes, abs } = await loadBinary(ctx, a.path, [".csv", ".tsv", ".txt", ".xlsx", ".xlsm"]);
+        const excel = /^\.xls[xm]$/.test(extOf(abs));
+        const groupBy = typeof a.group_by === "string" && !a.group_by.trim().startsWith("[") ? [a.group_by] : jsonArg<string[] | undefined>(a.group_by, "group_by");
+        const q: StatsQuery = { group_by: groupBy ?? undefined, values: jsonArg(a.values, "values"), where: jsonArg(a.where, "where") ?? undefined, sort: a.sort, limit: a.limit };
+        try {
+          let table: string[][];
+          let cut = "";
+          if (excel) {
+            const g = (await readXlsxGrid(bytes, { sheet: a.sheet ? String(a.sheet) : undefined, maxRows: 100_000, maxCols: 100, maxCells: 1_000_000 }))[0];
+            if (!g) throw new Error("File Excel không có sheet nào.");
+            table = g.rows.map((r) => r.cells);
+            if (g.truncated) cut = `\n⚠ Bảng quá lớn: chỉ tính ${g.rows.length}/${g.lastRow} hàng đầu.`;
+          } else {
+            const { text } = decodeText(bytes);
+            table = parseDelimited(text, detectDelimiter(text));
+          }
+          if (table.length < 2) throw new Error("Bảng cần ít nhất một dòng tên cột và một dòng dữ liệu.");
+          return formatStats(tableStats(table, q, excel)) + cut;
+        } catch (e) {
+          throw new ToolError((e as Error).message, "bad_args");
+        }
       },
     },
     {

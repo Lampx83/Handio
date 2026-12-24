@@ -33,6 +33,10 @@ export interface DocxEditOptions {
 export interface DocxEditResult {
   bytes: Uint8Array;
   changes: string[];
+  /** Nội dung đã đúng như yêu cầu từ trước: không có gì để ghi. */
+  unchanged: boolean;
+  /** Có chèn hoặc xoá: số ¶ đã đổi. */
+  renumbered: boolean;
 }
 
 interface Seg {
@@ -172,6 +176,12 @@ function tableXml(lines: string[], accent: string): string {
     .join("")}</w:tbl>`;
 }
 
+interface Piece { start: number; end: number; xml: string }
+const ROW_RE = /<w:tr[\s>][\s\S]*?<\/w:tr>/g;
+const CELL_RE = /<w:tc[\s>][\s\S]*?<\/w:tc>/g;
+const pieces = (xml: string, re: RegExp): Piece[] => [...xml.matchAll(re)].map((m) => ({ start: m.index!, end: m.index! + m[0].length, xml: m[0] }));
+const splice = (xml: string, at: Piece, to: string): string => xml.slice(0, at.start) + to + xml.slice(at.end);
+
 export async function editDocx(bytes: Uint8Array, o: DocxEditOptions): Promise<DocxEditResult> {
   const zip = await loadZip(bytes);
   const f = zip.file("word/document.xml");
@@ -187,7 +197,10 @@ export async function editDocx(bytes: Uint8Array, o: DocxEditOptions): Promise<D
   const changes: string[] = [];
   const note = (s: string) => changes.length < 40 && changes.push(s);
   const segOf = (n: unknown, what: string): Seg => {
-    if (!Number.isInteger(n) || (n as number) < 1 || (n as number) > maxBlock) throw new Error(`${what}: không có đoạn ${String(n)} (tài liệu có ${maxBlock} đoạn; số ¶ lấy từ read_document).`);
+    if (!Number.isInteger(n) || (n as number) < 1 || (n as number) > maxBlock) {
+      const last = segs.filter((s) => s.b1 > 0).slice(-3).map((s) => `¶${s.b1} ${s.kind === "tbl" ? "(bảng)" : `“${preview(paragraphText(body.slice(s.start, s.end)))}”`}`);
+      throw new Error(`${what}: không có đoạn ${String(n)} (tài liệu có ${maxBlock} đoạn; số ¶ lấy từ read_document). Các đoạn cuối: ${last.join("; ")}.`);
+    }
     return segs.find((s) => s.b1 <= (n as number) && (n as number) <= s.b2)!;
   };
   const text = new Map<Seg, string>(segs.map((s) => [s, body.slice(s.start, s.end)]));
@@ -195,10 +208,17 @@ export async function editDocx(bytes: Uint8Array, o: DocxEditOptions): Promise<D
   const removed = new Set<Seg>();
   const preview = (s: string) => decodeXml(s).slice(0, 50);
 
+  const tables = segs.filter((s) => s.kind === "tbl");
+  const describeTable = (s: Seg): string => {
+    const rows = pieces(text.get(s)!, ROW_RE);
+    const head = rows.length ? pieces(rows[0].xml, CELL_RE).map((c) => preview(paragraphText(c.xml))) : [];
+    return `bảng ${tables.indexOf(s) + 1} (¶${s.b1}, ${rows.length} hàng × ${head.length} cột, hàng đầu: ${head.join(" | ")})`;
+  };
+
   // 1) thay chữ cả đoạn
   for (const r of o.replace_paragraph ?? []) {
     const seg = segOf(r.para, "replace_paragraph");
-    if (seg.kind !== "p") throw new Error(`replace_paragraph: ¶${r.para} là bảng; dùng table (set_cell) để sửa ô.`);
+    if (seg.kind !== "p") throw new Error(`replace_paragraph: ¶${r.para} là ${describeTable(seg)}. Sửa ô bằng table: [{table:${tables.indexOf(seg) + 1}, op:'set_cell', row, col, text}].`);
     const old = text.get(seg)!;
     text.set(seg, para(String(r.text ?? ""), pPrOf(old), firstRPr(old)));
     note(`¶${r.para}: “${preview(paragraphText(old))}” → “${preview(String(r.text))}”`);
@@ -222,23 +242,24 @@ export async function editDocx(bytes: Uint8Array, o: DocxEditOptions): Promise<D
     note(`Đã định dạng ${n} đoạn${fm.match ? ` chứa “${fm.match.slice(0, 30)}”` : ""}`);
   }
   // 3) sửa bảng
-  const tables = segs.filter((s) => s.kind === "tbl");
   for (const t of o.table ?? []) {
     const seg = tables[(t.table ?? 0) - 1];
-    if (!seg) throw new Error(`table: không có bảng ${t.table} (tài liệu có ${tables.length} bảng).`);
+    if (!seg) throw new Error(`table: không có bảng ${t.table} (tài liệu có ${tables.length} bảng${tables.length ? ": " + tables.slice(0, 5).map(describeTable).join("; ") : ""}).`);
     let tx = text.get(seg)!;
-    const rows = [...tx.matchAll(/<w:tr[\s>][\s\S]*?<\/w:tr>/g)].map((m) => m[0]);
-    if (!Number.isInteger(t.row) || t.row < 1 || t.row > rows.length) throw new Error(`table ${t.table}: không có hàng ${t.row} (bảng có ${rows.length} hàng).`);
-    const rowXml = rows[t.row - 1];
+    const rows = pieces(tx, ROW_RE);
+    if (!Number.isInteger(t.row) || t.row < 1 || t.row > rows.length) throw new Error(`table ${t.table}: không có hàng ${t.row} (${describeTable(seg)}; hàng 1 là hàng đầu của bảng).`);
+    const rowAt = rows[t.row - 1];
+    const rowXml = rowAt.xml;
     if (t.op === "set_cell") {
-      const cells = [...rowXml.matchAll(/<w:tc[\s>][\s\S]*?<\/w:tc>/g)].map((m) => m[0]);
-      if (!Number.isInteger(t.col) || t.col! < 1 || t.col! > cells.length) throw new Error(`table ${t.table}: không có cột ${t.col} (hàng có ${cells.length} ô).`);
-      const cell = cells[t.col! - 1];
+      const cells = pieces(rowXml, CELL_RE);
+      if (!Number.isInteger(t.col) || t.col! < 1 || t.col! > cells.length) throw new Error(`table ${t.table}: không có cột ${t.col} (hàng ${t.row} có ${cells.length} ô: ${cells.map((c) => preview(paragraphText(c.xml)) || "(trống)").join(" | ")}).`);
+      const cell = cells[t.col! - 1].xml;
       const p0 = /<w:p\b[\s\S]*?<\/w:p>/.exec(cell)?.[0] ?? "<w:p></w:p>";
       const tcPr = /<w:tcPr>[\s\S]*?<\/w:tcPr>/.exec(cell)?.[0] ?? "";
       const open = /^<w:tc[^>]*>/.exec(cell)![0];
       const newCell = `${open}${tcPr}${para(String(t.text ?? ""), pPrOf(p0), firstRPr(p0))}</w:tc>`;
-      tx = tx.replace(rowXml, rowXml.replace(cell, newCell));
+      // ghép theo VỊ TRÍ, không thay chuỗi: ô/hàng trống giống hệt nhau thì thay chuỗi sẽ rơi vào ô đầu tiên (và "$&" trong chữ bị hiểu là mẫu)
+      tx = splice(tx, rowAt, splice(rowXml, cells[t.col! - 1], newCell));
       note(`Bảng ${t.table}, hàng ${t.row}, cột ${t.col}: đã sửa ô`);
     } else if (t.op === "add_row") {
       const vals = t.cells ?? [];
@@ -249,11 +270,11 @@ export async function editDocx(bytes: Uint8Array, o: DocxEditOptions): Promise<D
         const open = /^<w:tc[^>]*>/.exec(cell)![0];
         return `${open}${tcPr}${para(String(vals[k++] ?? ""), pPrOf(p0), firstRPr(p0))}</w:tc>`;
       });
-      tx = tx.replace(rowXml, rowXml + clone.replace(/<w:trPr>\s*<w:tblHeader\s*\/>\s*<\/w:trPr>/, ""));
+      tx = splice(tx, rowAt, rowXml + clone.replace(/<w:trPr>\s*<w:tblHeader\s*\/>\s*<\/w:trPr>/, ""));
       note(`Bảng ${t.table}: đã thêm hàng sau hàng ${t.row}`);
     } else if (t.op === "delete_row") {
       if (rows.length <= 1) throw new Error(`table ${t.table}: không xoá được hàng cuối cùng (hãy xoá cả bảng bằng delete).`);
-      tx = tx.replace(rowXml, "");
+      tx = splice(tx, rowAt, "");
       note(`Bảng ${t.table}: đã xoá hàng ${t.row}`);
     } else throw new Error(`table: op không hợp lệ “${String(t.op)}” (set_cell, add_row, delete_row).`);
     text.set(seg, tx);
@@ -311,7 +332,7 @@ export async function editDocx(bytes: Uint8Array, o: DocxEditOptions): Promise<D
     cur = s.end;
   }
   out += body.slice(cur);
-  if (out === body) throw new Error("Không có thay đổi nào được áp dụng.");
+  if (out === body) return { bytes, changes, unchanged: true, renumbered: false };
   zip.file("word/document.xml", xml.slice(0, bodyStart) + out + xml.slice(bodyStart + body.length));
-  return { bytes: await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }), changes };
+  return { bytes: await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }), changes, unchanged: false, renumbered: removed.size > 0 || after.size > 0 };
 }

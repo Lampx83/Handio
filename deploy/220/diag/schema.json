@@ -23,6 +23,7 @@
     "web_search",
     "fetch_page",
     "xlsx_pivot",
+    "table_stats",
     "merge_check",
     "merge_documents",
     "scan_pii",
