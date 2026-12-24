@@ -1314,7 +1314,7 @@ export class Agent {
     const timer = setTimeout(onStop, 90_000);
     try {
       const maxChars = Math.floor(Math.min(48_000, (s.ctxLimit() - 4000) * s.deltaCharsPerToken * 0.7));
-      const r = await s.o.llm.chat(reviewPrompt({ requests, files, sources, report, omitted }, maxChars), { maxTokens: 1024 + THINK_AUTO, temperature: 0.1, thinking: true, thinkingBudget: THINK_AUTO, signal: stop.signal, retries: 0, serverRetries: 0 });
+      const r = await s.o.llm.chat(reviewPrompt({ requests, files, sources, report, omitted }, maxChars), { maxTokens: 3072 + THINK_AUTO, temperature: 0.1, thinking: true, thinkingBudget: THINK_AUTO, signal: stop.signal, retries: 0, serverRetries: 0 });
       s.promptTokens += r.usage.prompt_tokens ?? 0;
       s.completionTokens += r.usage.completion_tokens ?? 0;
       s.cachedTokens += r.usage.prompt_tokens_details?.cached_tokens ?? 0;

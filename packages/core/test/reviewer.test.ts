@@ -75,6 +75,11 @@ describe("hàm thuần", () => {
     expect(parseReview('Kết quả:\n```json\n{"problems":["Sai tổng ở dòng 3"]}\n```')).toEqual(["Sai tổng ở dòng 3"]);
     expect(parseReview("ok")).toEqual([]);
   });
+  it("parseReview: trả lời bị cắt giữa chừng vẫn lấy các mục không đạt đã soát xong", () => {
+    const cut = '{"checks":[{"yc":"đủ 3 mục","thay":"có 3 mục","ok":true},{"yc":"dài 180–260 từ","thay":"128 từ","ok":false},{"yc":"câu cuối là';
+    expect(parseReview(cut)).toEqual(["dài 180–260 từ: 128 từ"]);
+    expect(parseReview('{"checks":[{"yc":"a","thay":"b","ok":true}],"problems":[]}')).toEqual([]);
+  });
   it("namedFiles đọc tên tệp tiếng Việt, đường dẫn, bỏ URL", () => {
     expect(namedFiles("Lưu `bang-diem.xlsx`, out/báo-cáo.docx; xem https://a.vn/x.pdf và mục 1.2.")).toEqual(["bang-diem.xlsx", "out/báo-cáo.docx"]);
   });
