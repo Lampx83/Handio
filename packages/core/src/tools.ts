@@ -270,7 +270,7 @@ const around = (line: string, at: number, len: number, rx: RegExp): string => {
 
 export async function readText(ctx: ToolContext, p: string): Promise<string> {
   const data = await ctx.env.readBytes(p);
-  if (data.subarray(0, 8000).includes(0)) throw new ToolError(`${basename(p)} là file nhị phân, không đọc được dạng văn bản.${/\.(docx?|xlsx?|pptx?|pdf)$/i.test(p) ? " Với Word/Excel/PowerPoint/PDF hãy dùng read_document." : ""}`, "binary");
+  if (data.subarray(0, 8000).includes(0)) throw new ToolError(`${basename(p)} là file nhị phân, không đọc được dạng văn bản.${/\.(docx?|xlsx?|pptx?|pdf)$/i.test(p) ? " Với Word/Excel/PowerPoint/PDF: đọc bằng read_document; sửa bằng docx_edit hoặc docx_replace (Word), xlsx_edit (Excel), pptx_edit (PowerPoint)." : ""}`, "binary");
   return dec.decode(data);
 }
 

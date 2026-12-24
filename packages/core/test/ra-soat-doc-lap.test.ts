@@ -156,6 +156,11 @@ describe("người soát", () => {
     expect(seen).toContain("20000 từ");
     expect(seen.length).toBeLessThan(12_000);
   });
+  it("đếm sẵn cụm từ trong ngoặc kép của yêu cầu (từ bị cấm, câu bắt buộc)", () => {
+    const seen = reviewPrompt({ requests: ['Không dùng từ "sinh viên", kết bằng “Trân trọng.”'], files: [{ path: "a.md", text: "Thẻ Sinh viên.\nTrân trọng." }], sources: [], report: "" })[1].content!;
+    expect(seen).toContain("“sinh viên” 1 lần");
+    expect(seen).toContain("“Trân trọng.” 1 lần");
+  });
   it("tên tệp có dấu cách không bị báo thiếu", async () => {
     const m = await makeController([{ calls: [w("Ghi chú tháng 5.md", "x")] }, { text: "Đã tạo Ghi chú tháng 5.md." }], opt());
     await m.c.send("Tạo giúp tôi tệp Ghi chú tháng 5.md với nội dung là chữ x");

@@ -19,7 +19,7 @@ export interface ReviewInput {
 
 export const REVIEW_SYSTEM = `You are a strict, independent reviewer. An assistant did a job for a user. You see the user's request, the source data the assistant read, the ACTUAL content of the files it produced, and its final report. Decide whether the result really satisfies the request.
 
-Check, one by one: every explicit requirement (number of items/slides/words, required sections, columns, file names, order, constraints, things that must NOT change or appear); every number, total, name and date against the source data; contradictions inside the files; claims in the report that the files do not support; counts (words, items, rows): use the machine counts given next to each file name, never count yourself; text left as a placeholder although the source has the value.
+Check, one by one: every explicit requirement (number of items/slides/words, required sections, columns, file names, order, constraints, things that must NOT change or appear); every number, total, name and date against the source data; contradictions inside the files; claims in the report that the files do not support; counts (words, items, rows, and how often each phrase the user quoted appears: a forbidden phrase must appear 0 times, a required one at least once): use the machine counts given next to each file name, never count yourself; text left as a placeholder although the source has the value.
 
 Report ONLY real defects you can prove from the material shown: quote the exact place and say what it should be. Do not report style preferences, optional improvements, missing information the user never gave, "[cần bổ sung]" marks for unknown facts, or anything you cannot see because the content was cut. If in doubt, leave it out. An empty list is a perfectly good answer.
 
@@ -29,22 +29,31 @@ Answer with JSON only, in Vietnamese: {"problems":["…","…"]} with at most 5 
 const clip = (s: string, n: number): string => (s.length <= n ? s : s.slice(0, n) + `\n[… phần sau bị cắt, còn ${s.length - n} ký tự: KHÔNG kết luận gì về phần này]`);
 
 /** Mô hình đếm rất kém: đưa sẵn số đo để soát các yêu cầu "bao nhiêu từ, mấy mục". */
-function facts(f: { path: string; text: string }): string {
+function facts(f: { path: string; text: string }, quoted: string[]): string {
   if (!/\.(docx|md|txt)$/i.test(f.path)) return "";
+  const low = f.text.normalize("NFC").toLowerCase();
+  const seen = quoted.map((q) => `“${q}” ${low.split(q.normalize("NFC").toLowerCase()).length - 1} lần`);
   const m = measure(f.text.replace(/^\[[^\]\n]* ký tự[^\]\n]*\]\n/, ""));
   const list = [`${m.words} từ`, m.headings && `${m.headings} đề mục`, m.numbered && `${m.numbered} mục đánh số`, m.bullets && `${m.bullets} gạch đầu dòng`, m.tables && `${m.tables} bảng, ${m.rows} hàng dữ liệu`].filter(Boolean);
-  return ` (đếm bằng máy: ${list.join(", ")})`;
+  return ` (đếm bằng máy: ${list.join(", ")}${seen.length ? `; cụm từ trong ngoặc kép của yêu cầu xuất hiện: ${seen.join(", ")}` : ""})`;
+}
+
+/** Cụm từ người dùng để trong ngoặc kép ("không dùng từ “sinh viên”"): mô hình hay bỏ sót khi tự dò. */
+function quotedPhrases(request: string): string[] {
+  const all = [...request.matchAll(/"([^"\n]{2,60})"|“([^”\n]{2,60})”|«([^»\n]{2,60})»/g)].map((m) => (m[1] ?? m[2] ?? m[3]).trim());
+  return [...new Set(all)].filter((q) => /\p{L}/u.test(q) && !/^[\w-]+\.\w{2,5}$/.test(q)).slice(0, 12);
 }
 
 export function reviewPrompt(i: ReviewInput, maxChars = 36_000): ChatMessage[] {
   const parts: string[] = [];
   const last = i.requests[i.requests.length - 1] ?? "";
+  const quoted = quotedPhrases(last);
   if (i.requests.length > 1) parts.push("## Yêu cầu trước đó (bối cảnh)\n" + i.requests.slice(0, -1).map((r) => "- " + clip(r, 500)).join("\n"));
   parts.push("## Yêu cầu cần soát\n" + clip(last, 6000));
   const per = Math.floor((maxChars * 0.55) / Math.max(1, i.files.length));
   const src = Math.floor((maxChars * 0.3) / Math.max(1, i.sources.length));
   if (i.sources.length) parts.push("## Dữ liệu nguồn agent đã đọc\n" + i.sources.map((s) => `### ${s.name}\n${clip(s.text, src)}`).join("\n\n"));
-  parts.push("## Nội dung thật của tệp kết quả\n" + i.files.map((f) => `### ${f.path}${facts(f)}\n${clip(f.text, per)}`).join("\n\n"));
+  parts.push("## Nội dung thật của tệp kết quả\n" + i.files.map((f) => `### ${f.path}${facts(f, quoted)}\n${clip(f.text, per)}`).join("\n\n"));
   if (i.omitted?.length) parts.push(`## Tệp khác cũng đã được tạo hoặc sửa nhưng không đưa vào đây (không phải là thiếu)\n${i.omitted.slice(0, 40).join(", ")}`);
   parts.push("## Báo cáo của agent\n" + clip(i.report, 3000));
   return [{ role: "system", content: REVIEW_SYSTEM }, { role: "user", content: parts.join("\n\n") }];
