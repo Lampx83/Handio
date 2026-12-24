@@ -108,6 +108,23 @@ async function pastedAlias(ctx: ToolContext, raw: string, abs: string): Promise<
   return (await ctx.env.stat(cand)) ? cand : null;
 }
 
+/**
+ * Mô hình chép phần đuôi của "Working directory" vào đường dẫn tương đối ("Tài liệu/Đề án/a.docx" khi dự án chính là …/Tài liệu/Đề án): tệp sẽ rơi vào
+ * thư mục con lồng nhau mà người dùng không thấy. Bỏ phần lặp khi nó dài từ 2 cấp (hoặc 1 cấp mà tệp đích đang có thật) và dự án không có thư mục tên đó.
+ */
+async function repeatedRoot(ctx: ToolContext, raw: string): Promise<string | null> {
+  const same = (x: string) => x.normalize("NFC").toLowerCase();
+  const rs = normalize(ctx.root).split("/").filter(Boolean);
+  const as = normalize(raw).split("/").filter(Boolean);
+  for (let k = Math.min(rs.length, as.length); k >= 1; k--) {
+    if (!rs.slice(-k).every((seg, i) => same(seg) === same(as[i]))) continue;
+    if (await ctx.env.stat(join(ctx.root, as[0]))) return null;
+    const abs = join(ctx.root, ...as.slice(k));
+    return k >= 2 || (as.length > 1 && (await ctx.env.stat(abs))) ? abs : null;
+  }
+  return null;
+}
+
 /** Resolve đường dẫn, theo symlink, và bắt buộc nằm trong thư mục dự án (hoặc thư mục được thêm). */
 export async function resolveSafe(ctx: ToolContext, p: unknown): Promise<string> {
   if (typeof p !== "string" || !p.trim()) throw new ToolError("Thiếu đường dẫn.", "bad_args");
@@ -121,6 +138,7 @@ export async function resolveSafe(ctx: ToolContext, p: unknown): Promise<string>
     const as = normalize(abs).split("/").filter(Boolean);
     if (rs.length && as.length >= rs.length && rs.every((seg, i) => squash(seg) === squash(as[i]))) abs = join(ctx.root, ...as.slice(rs.length));
   }
+  if (!isAbsolute(raw)) abs = (await repeatedRoot(ctx, raw)) ?? abs;
   let cur = abs;
   const rest: string[] = [];
   let real = abs;

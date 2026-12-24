@@ -71,3 +71,36 @@ describe("read_file gặp tệp văn phòng", () => {
     await expect(new Map(builtinTools(env).map((t) => [t.name, t])).get("read_file")!.run(ctx, { path: "a.docx" })).rejects.toMatchObject({ kind: "binary" });
   });
 });
+
+describe("docx_edit hiểu cách mô hình hay viết", () => {
+  const T = "## 1. Việc\n\n| Việc | Người |\n|---|---|\n| Đón tiếp | A |\n| Kỹ thuật | B |\n\nKết";
+  const doc = async (a: any) => {
+    const { run } = await mk(T);
+    await run("docx_edit", { path: "a.docx", ...a });
+    return run("read_document", { path: "a.docx" });
+  };
+  it("thêm hàng bằng text “a | b”: thành các ô, không chèn hàng trống", async () => {
+    expect(await doc({ table: [{ table: 1, op: "add_row", row: 3, text: "Truyền thông | C" }] })).toContain("| Truyền thông | C |");
+  });
+  it("thêm hàng mà không có nội dung, hoặc sai số ô: báo lỗi thay vì chèn hàng trống", async () => {
+    await expect(doc({ table: [{ table: 1, op: "add_row", row: 3 }] })).rejects.toThrow(/cells.*2 ô.*Việc \| Người/);
+    await expect(doc({ table: [{ table: 1, op: "add_row", row: 3, cells: ["a", "b", "c"] }] })).rejects.toThrow(/2 ô/);
+  });
+  it("dấu Markdown trong chữ không lọt vào văn bản: ## thành tiêu đề, - thành gạch đầu dòng, ** thành đậm", async () => {
+    const out = await doc({ replace_paragraph: [{ para: 1, text: "## 1. Phân công" }], insert_after: [{ para: 3, text: "## 2. Liên hệ\nPhòng **1201**.\n- Ý một" }] });
+    expect(out).toMatch(/¶1 ## 1\. Phân công/);
+    expect(out).toMatch(/¶4 ## 2\. Liên hệ/);
+    expect(out).not.toContain("## ##");
+    expect(out).toContain("Phòng 1201.");
+    expect(out).toMatch(/- Ý một/);
+    const { run, env } = await mk(T);
+    await run("docx_edit", { path: "a.docx", insert_after: [{ para: 3, text: "Phòng **1201**." }] });
+    const xml = await (await office.loadZip(await env.readBytes("/ws/a.docx"))).file("word/document.xml")!.async("string");
+    expect(xml).not.toContain("**");
+  });
+  it("viết lại cả bảng bằng Markdown: sửa ô, thêm hàng, bớt hàng, giữ khung bảng", async () => {
+    const out = await doc({ replace_paragraph: [{ para: 2, text: "| Việc | Người |\n|---|---|\n| Đón tiếp | A2 |\n| Kỹ thuật | B |\n| Truyền thông | C |" }] });
+    expect(out).toMatch(/\| Đón tiếp \| A2 \|\n\| Kỹ thuật \| B \|\n\| Truyền thông \| C \|/);
+    expect(await doc({ replace_paragraph: [{ para: 2, text: "| Việc | Người |\n|---|---|\n| Kỹ thuật | B |" }] })).not.toContain("Đón tiếp");
+  });
+});

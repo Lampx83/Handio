@@ -1301,6 +1301,7 @@ export class Agent {
       const r = await s.o.llm.chat(reviewPrompt({ requests, files, sources, report }, maxChars), { maxTokens: 1024 + THINK_AUTO, temperature: 0.1, thinking: true, thinkingBudget: THINK_AUTO, signal, retries: 1 });
       s.promptTokens += r.usage.prompt_tokens ?? 0;
       s.completionTokens += r.usage.completion_tokens ?? 0;
+      s.cachedTokens += r.usage.prompt_tokens_details?.cached_tokens ?? 0;
       problems = parseReview(r.content);
     } catch (e) {
       if (signal?.aborted || (e instanceof LlmError && e.kind === "abort")) throw new LlmError("Đã dừng.", 0, "abort");

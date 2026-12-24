@@ -463,7 +463,8 @@ document.getElementById("nop").onclick=()=>{document.getElementById("kq").textCo
     browser: true,
     prompt: 'Thiết kế poster hội thảo dạng tệp poster.html, khổ dọc, không dùng tài nguyên ngoài mạng. Nội dung bắt buộc: "AI trong giáo dục", "20/11/2026", "Hội trường A2", "Khoa Thử nghiệm". Không cần hỏi lại.',
     grade: async (g) => {
-      await g.page({ file: "poster.html" }, ["AI trong giáo dục", "20/11/2026", "Hội trường A2", "Khoa Thử nghiệm"].map((t) => ({ eval: `document.body.innerText.includes(${JSON.stringify(t)})`, label: `có “${t}”` })).concat([{ eval: "document.documentElement.scrollWidth <= window.innerWidth + 1", label: "không tràn ngang" }]));
+      await g.page({ file: "poster.html" }, // chữ HOA và "20 tháng 11 năm 2026", "20.11.2026" đều là đúng
+      ["AI trong giáo dục", "20/11/2026", "Hội trường A2", "Khoa Thử nghiệm"].map((t) => ({ eval: t.includes("/") ? `/20\\s*(\\/|\\.|-|·|tháng)\\s*11\\s*(\\/|\\.|-|·|năm)\\s*2026/i.test(document.body.innerText)` : `document.body.innerText.toLowerCase().replace(/\\s+/g, " ").includes(${JSON.stringify(t.toLowerCase())})`, label: `có “${t}”` })).concat([{ eval: "document.documentElement.scrollWidth <= window.innerWidth + 1", label: "không tràn ngang" }]));
     },
     solve: (s) => {
       s.write("poster.html", '<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Poster</title><link rel="icon" href="data:,"></head><body><h1>AI trong giáo dục</h1><p>20/11/2026</p><p>Hội trường A2</p><p>Khoa Thử nghiệm</p></body></html>');

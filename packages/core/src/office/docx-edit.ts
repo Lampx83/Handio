@@ -94,7 +94,22 @@ function segments(body: string): Seg[] {
 
 const pPrOf = (p: string): string => /<w:pPr>[\s\S]*?<\/w:pPr>|<w:pPr\s*\/>/.exec(p)?.[0] ?? "";
 const firstRPr = (p: string): string => /<w:r\b[^>]*>\s*(<w:rPr>[\s\S]*?<\/w:rPr>)/.exec(p)?.[1] ?? "";
-const run = (text: string, rPr: string): string => `<w:r>${rPr}<w:t xml:space="preserve">${encodeXml(text)}</w:t></w:r>`;
+/** Một đoạn chữ; `**đậm**` kiểu Markdown (mô hình chép từ read_document) thành chữ đậm thật, không để lọt dấu sao vào văn bản. */
+const run = (text: string, rPr: string): string =>
+  text
+    .split(/(\*\*[^\s*](?:[^*\n]*[^\s*])?\*\*)/)
+    .filter(Boolean)
+    .map((t) => (/^\*\*.+\*\*$/.test(t) ? `<w:r>${addRPr(rPr, { bold: true })}<w:t xml:space="preserve">${encodeXml(t.slice(2, -2))}</w:t></w:r>` : `<w:r>${rPr}<w:t xml:space="preserve">${encodeXml(t)}</w:t></w:r>`))
+    .join("");
+/** Dấu đầu dòng kiểu Markdown: "## Mục" → tiêu đề cấp 2, "- ý" → gạch đầu dòng. */
+function mdMark(line: string): { text: string; style?: "heading1" | "heading2" | "heading3" | "bullet" } {
+  const h = /^\s*(#{1,6})\s+(.*)$/.exec(line);
+  if (h) return { text: h[2], style: `heading${Math.min(3, h[1].length)}` as "heading1" };
+  const b = /^\s*[-•]\s+(.*)$/.exec(line);
+  return b ? { text: b[1], style: "bullet" } : { text: line };
+}
+/** Các hàng của một bảng Markdown (bỏ dòng kẻ |---|). */
+const mdRows = (text: string): string[][] => text.split("\n").filter((l) => /\|/.test(l) && !/^[\s|:-]+$/.test(l)).map((l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim()));
 const para = (text: string, pPr: string, rPr: string): string => `<w:p>${pPr}${text ? run(text, rPr) : ""}</w:p>`;
 
 function withChild(xml: string, tag: "pPr" | "rPr", child: string, key: string): string {
@@ -176,6 +191,18 @@ function tableXml(lines: string[], accent: string): string {
     .join("")}</w:tbl>`;
 }
 
+/** Thay chữ trong một ô, giữ khung và định dạng của ô. */
+function setCell(cell: string, text: string): string {
+  const p0 = /<w:p\b[\s\S]*?<\/w:p>/.exec(cell)?.[0] ?? "<w:p></w:p>";
+  const tcPr = /<w:tcPr>[\s\S]*?<\/w:tcPr>/.exec(cell)?.[0] ?? "";
+  return `${/^<w:tc[^>]*>/.exec(cell)![0]}${tcPr}${para(text, pPrOf(p0), firstRPr(p0))}</w:tc>`;
+}
+/** Hàng mới cùng định dạng với hàng mẫu (không nhân bản dấu "hàng tiêu đề"). */
+function cloneRow(rowXml: string, vals: string[]): string {
+  let k = 0;
+  return rowXml.replace(CELL_RE, (cell) => setCell(cell, String(vals[k++] ?? ""))).replace(/<w:trPr>\s*<w:tblHeader\s*\/>\s*<\/w:trPr>/, "");
+}
+
 interface Piece { start: number; end: number; xml: string }
 const ROW_RE = /<w:tr[\s>][\s\S]*?<\/w:tr>/g;
 const CELL_RE = /<w:tc[\s>][\s\S]*?<\/w:tc>/g;
@@ -215,12 +242,70 @@ export async function editDocx(bytes: Uint8Array, o: DocxEditOptions): Promise<D
     return `bảng ${tables.indexOf(s) + 1} (¶${s.b1}, ${rows.length} hàng × ${head.length} cột, hàng đầu: ${head.join(" | ")})`;
   };
 
+  /** Dựng các đoạn/bảng mới từ chữ (mỗi dòng một đoạn, dòng "|" thành bảng), lấy định dạng thân văn bản từ đoạn tham chiếu. */
+  const accent = "1F3864";
+  const build = (seg: Seg, ref: string, ins: Omit<NonNullable<DocxEditOptions["insert_after"]>[number], "para">): string[] => {
+    const refP = seg.kind === "p" ? ref : /<w:p\b[\s\S]*?<\/w:p>/.exec(ref)?.[0] ?? "";
+    const lines = String(ins.text ?? "").split("\n");
+    const out: string[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (/^\s*\|/.test(lines[i])) {
+        const tbl: string[] = [];
+        while (i < lines.length && /^\s*\|/.test(lines[i])) tbl.push(lines[i++]);
+        i--;
+        out.push(tableXml(tbl, accent), "<w:p/>");
+        continue;
+      }
+      if (blank(lines[i])) continue;
+      let pPr = seg.kind === "p" ? pPrOf(ref).replace(/<w:rPr>[\s\S]*?<\/w:rPr>/, "").replace(/<w:numPr>[\s\S]*?<\/w:numPr>/, "") : "";
+      const md = ins.style && ins.style !== "normal" ? { ...mdMark(lines[i]), style: undefined } : mdMark(lines[i]);
+      const style = md.style ?? ins.style ?? "normal";
+      if (/^heading[123]$/.test(style)) pPr = `<w:pPr><w:pStyle w:val="Heading${style.slice(-1)}"/></w:pPr>`;
+      else if (style === "bullet" || style === "numbered") {
+        const id = listNumId(numbering, style === "numbered");
+        if (id) pPr = `<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="${id}"/></w:numPr></w:pPr>`;
+      }
+      let t = md.text;
+      if ((style === "bullet" || style === "numbered") && !/<w:numPr>/.test(pPr)) t = (style === "bullet" ? "• " : "") + t;
+      let rPr = (style === "normal" || style === "bullet" || style === "numbered") && !isHeading(refP) ? firstRPr(refP) : ""; // sau tiêu đề thì không thừa hưởng màu/cỡ tiêu đề
+      rPr = addRPr(rPr, { bold: ins.bold, italic: ins.italic });
+      let p = para(t, pPr, rPr);
+      if (ins.align) p = formatParagraph(p, { align: ins.align });
+      out.push(p);
+    }
+    return out;
+  };
+  /** Viết lại cả bảng từ các hàng Markdown: sửa chữ từng ô, thêm/bớt hàng ở cuối, giữ khung và định dạng bảng. */
+  const rewriteTable = (seg: Seg, want: string[][]): void => {
+    let tx = text.get(seg)!;
+    const rows = pieces(tx, ROW_RE);
+    const width = pieces(rows[0]?.xml ?? "", CELL_RE).length;
+    const bad = want.findIndex((r) => r.length !== width);
+    if (!want.length || bad >= 0) throw new Error(`replace_paragraph: hàng ${bad + 1} có ${want[bad]?.length ?? 0} ô nhưng ${describeTable(seg)}.`);
+    const next = want.map((vals, r) => {
+      const at = rows[r];
+      if (!at) return cloneRow(rows[rows.length - 1].xml, vals);
+      let k = 0;
+      return at.xml.replace(CELL_RE, (cell) => { const v = vals[k++] ?? ""; return paragraphText(cell).trim() === v.replace(/\*\*/g, "") ? cell : setCell(cell, v); });
+    });
+    tx = tx.slice(0, rows[0].start) + next.join("") + tx.slice(rows[rows.length - 1].end);
+    text.set(seg, tx);
+  };
+
   // 1) thay chữ cả đoạn
   for (const r of o.replace_paragraph ?? []) {
     const seg = segOf(r.para, "replace_paragraph");
+    if (seg.kind !== "p" && /^\s*\|.*\|/m.test(String(r.text ?? ""))) {
+      rewriteTable(seg, mdRows(String(r.text)));
+      note(`¶${r.para}: đã viết lại bảng ${tables.indexOf(seg) + 1}`);
+      continue;
+    }
     if (seg.kind !== "p") throw new Error(`replace_paragraph: ¶${r.para} là ${describeTable(seg)}. Sửa ô bằng table: [{table:${tables.indexOf(seg) + 1}, op:'set_cell', row, col, text}].`);
     const old = text.get(seg)!;
-    text.set(seg, para(String(r.text ?? ""), pPrOf(old), firstRPr(old)));
+    const [first = "", ...rest] = String(r.text ?? "").split("\n").filter((l, i, all) => all.length === 1 || !blank(l));
+    const md = mdMark(first);
+    const keep = !md.style || (md.style === "bullet" ? /<w:numPr>/.test(old) : isHeading(old)); // đoạn đã đúng kiểu: chỉ thay chữ, giữ định dạng
+    text.set(seg, (keep ? para(md.text, pPrOf(old), firstRPr(old)) : build(seg, old, { text: first }).join("")) + (rest.length ? build(seg, old, { text: rest.join("\n") }).join("") : ""));
     note(`¶${r.para}: “${preview(paragraphText(old))}” → “${preview(String(r.text))}”`);
   }
   // 2) định dạng
@@ -254,23 +339,16 @@ export async function editDocx(bytes: Uint8Array, o: DocxEditOptions): Promise<D
       const cells = pieces(rowXml, CELL_RE);
       if (!Number.isInteger(t.col) || t.col! < 1 || t.col! > cells.length) throw new Error(`table ${t.table}: không có cột ${t.col} (hàng ${t.row} có ${cells.length} ô: ${cells.map((c) => preview(paragraphText(c.xml)) || "(trống)").join(" | ")}).`);
       const cell = cells[t.col! - 1].xml;
-      const p0 = /<w:p\b[\s\S]*?<\/w:p>/.exec(cell)?.[0] ?? "<w:p></w:p>";
-      const tcPr = /<w:tcPr>[\s\S]*?<\/w:tcPr>/.exec(cell)?.[0] ?? "";
-      const open = /^<w:tc[^>]*>/.exec(cell)![0];
-      const newCell = `${open}${tcPr}${para(String(t.text ?? ""), pPrOf(p0), firstRPr(p0))}</w:tc>`;
+      const newCell = setCell(cell, String(t.text ?? ""));
       // ghép theo VỊ TRÍ, không thay chuỗi: ô/hàng trống giống hệt nhau thì thay chuỗi sẽ rơi vào ô đầu tiên (và "$&" trong chữ bị hiểu là mẫu)
       tx = splice(tx, rowAt, splice(rowXml, cells[t.col! - 1], newCell));
       note(`Bảng ${t.table}, hàng ${t.row}, cột ${t.col}: đã sửa ô`);
     } else if (t.op === "add_row") {
-      const vals = t.cells ?? [];
-      let k = 0;
-      const clone = rowXml.replace(/<w:tc[\s>][\s\S]*?<\/w:tc>/g, (cell) => {
-        const p0 = /<w:p\b[\s\S]*?<\/w:p>/.exec(cell)?.[0] ?? "<w:p></w:p>";
-        const tcPr = /<w:tcPr>[\s\S]*?<\/w:tcPr>/.exec(cell)?.[0] ?? "";
-        const open = /^<w:tc[^>]*>/.exec(cell)![0];
-        return `${open}${tcPr}${para(String(vals[k++] ?? ""), pPrOf(p0), firstRPr(p0))}</w:tc>`;
-      });
-      tx = splice(tx, rowAt, rowXml + clone.replace(/<w:trPr>\s*<w:tblHeader\s*\/>\s*<\/w:trPr>/, ""));
+      // mô hình hay gửi cả hàng trong text ("a | b"): nhận luôn. Không có nội dung thì báo, đừng lặng lẽ chèn một hàng trống
+      const vals = t.cells?.length ? t.cells : t.text?.trim() ? mdRows(t.text.includes("|") ? t.text : t.text + "|")[0] ?? [] : [];
+      const width = pieces(rowXml, CELL_RE).length;
+      if (vals.length !== width) throw new Error(`table ${t.table}, add_row: cần cells gồm đúng ${width} ô (đang có ${vals.length}); ${describeTable(seg)}.`);
+      tx = splice(tx, rowAt, rowXml + cloneRow(rowXml, vals));
       note(`Bảng ${t.table}: đã thêm hàng sau hàng ${t.row}`);
     } else if (t.op === "delete_row") {
       if (rows.length <= 1) throw new Error(`table ${t.table}: không xoá được hàng cuối cùng (hãy xoá cả bảng bằng delete).`);
@@ -280,37 +358,9 @@ export async function editDocx(bytes: Uint8Array, o: DocxEditOptions): Promise<D
     text.set(seg, tx);
   }
   // 4) chèn đoạn/bảng
-  const accent = "1F3864";
   for (const ins of o.insert_after ?? []) {
     const seg = segOf(ins.para, "insert_after");
-    const ref = text.get(seg)!;
-    const refP = seg.kind === "p" ? ref : /<w:p\b[\s\S]*?<\/w:p>/.exec(ref)?.[0] ?? "";
-    const lines = String(ins.text ?? "").split("\n");
-    const out: string[] = [];
-    for (let i = 0; i < lines.length; i++) {
-      if (/^\s*\|/.test(lines[i])) {
-        const tbl: string[] = [];
-        while (i < lines.length && /^\s*\|/.test(lines[i])) tbl.push(lines[i++]);
-        i--;
-        out.push(tableXml(tbl, accent), "<w:p/>");
-        continue;
-      }
-      if (blank(lines[i])) continue;
-      let pPr = seg.kind === "p" ? pPrOf(ref).replace(/<w:rPr>[\s\S]*?<\/w:rPr>/, "").replace(/<w:numPr>[\s\S]*?<\/w:numPr>/, "") : "";
-      const style = ins.style ?? "normal";
-      if (/^heading[123]$/.test(style)) pPr = `<w:pPr><w:pStyle w:val="Heading${style.slice(-1)}"/></w:pPr>`;
-      else if (style === "bullet" || style === "numbered") {
-        const id = listNumId(numbering, style === "numbered");
-        if (id) pPr = `<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="${id}"/></w:numPr></w:pPr>`;
-      }
-      let t = lines[i];
-      if ((style === "bullet" || style === "numbered") && !/<w:numPr>/.test(pPr)) t = (style === "bullet" ? "• " : "") + t;
-      let rPr = (style === "normal" || style === "bullet" || style === "numbered") && !isHeading(refP) ? firstRPr(refP) : ""; // sau tiêu đề thì không thừa hưởng màu/cỡ tiêu đề
-      rPr = addRPr(rPr, { bold: ins.bold, italic: ins.italic });
-      let p = para(t, pPr, rPr);
-      if (ins.align) p = formatParagraph(p, { align: ins.align });
-      out.push(p);
-    }
+    const out = build(seg, text.get(seg)!, ins);
     after.set(seg, [...(after.get(seg) ?? []), ...out]);
     note(`Đã chèn ${out.filter((x) => x.startsWith("<w:p>")).length || out.length} phần sau ¶${ins.para}`);
   }
