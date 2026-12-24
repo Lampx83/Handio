@@ -116,9 +116,26 @@ function parseNumbering(xml: string | null): NumInfo {
   return { ordered, chain, start };
 }
 
+export interface Piece { start: number; end: number; xml: string }
+/** Các phần tử <w:tag> ở tầng ngoài cùng, đếm độ sâu: hàng/ô của bảng con nằm trong một ô không bị tính lẫn. */
+export function pieces(xml: string, tag: "tr" | "tc" | "p" | "pPr"): Piece[] {
+  const out: Piece[] = [];
+  let depth = 0;
+  let start = 0;
+  for (const m of xml.matchAll(new RegExp(`<w:${tag}(?:\\s[^>]*)?>|</w:${tag}>`, "g"))) {
+    if (m[0].startsWith("</")) {
+      if (depth > 0 && --depth === 0) out.push({ start, end: m.index! + m[0].length, xml: xml.slice(start, m.index! + m[0].length) });
+    } else if (m[0].endsWith("/>")) {
+      if (!depth) out.push({ start: m.index!, end: m.index! + m[0].length, xml: m[0] });
+    } else if (depth++ === 0) start = m.index!;
+  }
+  return out;
+}
+/** Bảng con in gọn trong ô của bảng ngoài. */
+const nestedText = (tbl: string): string => `[bảng con: ${pieces(tbl, "tr").map((r) => pieces(r.xml, "tc").map((c) => cellText(c.xml)).join(" ; ")).join(" / ")}]`;
 export const cellText = (tc: string): string =>
   topLevel(tc.replace(/^<w:tc[^>]*>/, "").replace(/<\/w:tc>$/, ""))
-    .map((e) => (e.kind === "p" ? paragraphText(e.xml) : ""))
+    .map((e) => (e.kind === "p" ? paragraphText(e.xml) : nestedText(e.xml)))
     .filter(Boolean)
     .join(" / ")
     .replace(/\|/g, "\\|")
@@ -126,7 +143,7 @@ export const cellText = (tc: string): string =>
     .trim();
 
 function tableToMarkdown(tbl: string): string {
-  const rows = [...tbl.matchAll(/<w:tr[\s>][\s\S]*?<\/w:tr>/g)].map((r) => [...r[0].matchAll(/<w:tc[\s>][\s\S]*?<\/w:tc>/g)].map((c) => cellText(c[0])));
+  const rows = pieces(tbl, "tr").map((r) => pieces(r.xml, "tc").map((c) => cellText(c.xml)));
   if (!rows.length) return "";
   const cols = Math.max(...rows.map((r) => r.length));
   const pad = (r: string[]) => Array.from({ length: cols }, (_, i) => r[i] ?? "");

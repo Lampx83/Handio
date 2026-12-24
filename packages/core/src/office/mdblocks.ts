@@ -52,7 +52,8 @@ export function parseInline(src: string): Run[] {
 }
 
 const isSep = (l: string) => l.includes("-") && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(l) && (l.includes("|") || /^\s*:?-{3,}:?\s*$/.test(l));
-const splitCells = (l: string) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+/** Các ô của một dòng bảng Markdown; `\|` là dấu | nằm trong chữ. */
+export const splitCells = (l: string): string[] => l.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
 
 export function parseBlocks(md: string): Block[] {
   const lines = md.replace(/\r\n?/g, "\n").split("\n");

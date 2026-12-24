@@ -8,6 +8,8 @@ import { measure } from "./office/mdblocks";
 export interface ReviewInput {
   /** Các yêu cầu của người dùng, cũ đến mới; phần tử cuối là yêu cầu của lượt này. */
   requests: string[];
+  /** Lời nhắn thêm khi agent đang làm lượt này. */
+  added?: string[];
   /** Tệp vừa tạo/sửa, nội dung đã đổi ra chữ. */
   files: { path: string; text: string; cut?: boolean }[];
   /** Dữ liệu nguồn agent đã đọc trong lượt (kết quả công cụ). */
@@ -36,8 +38,9 @@ const clip = (s: string, n: number): string => (s.length <= n ? s : s.slice(0, n
 /** Mô hình đếm rất kém: đưa sẵn số đo để soát các yêu cầu "bao nhiêu từ, mấy mục". */
 function facts(f: { path: string; text: string }, quoted: string[]): string {
   if (!/\.(docx|md|txt)$/i.test(f.path)) return "";
-  const low = f.text.normalize("NFC").toLowerCase();
-  const seen = quoted.map((q) => `“${q}” ${low.split(q.normalize("NFC").toLowerCase()).length - 1} lần`);
+  const flat = (x: string) => x.normalize("NFC").toLowerCase().replace(/\s+/g, " ");
+  const low = flat(f.text);
+  const seen = quoted.map((q) => `“${q}” ${low.split(flat(q)).length - 1} lần`);
   const m = measure(f.text.replace(/^\[[^\]\n]* ký tự[^\]\n]*\]\n/, ""));
   const list = [`${m.words} từ`, m.headings && `${m.headings} đề mục`, m.numbered && `${m.numbered} mục đánh số`, m.bullets && `${m.bullets} gạch đầu dòng`, m.tables && `${m.tables} bảng, ${m.rows} hàng dữ liệu`].filter(Boolean);
   return ` (đếm bằng máy: ${list.join(", ")}${seen.length ? `; cụm từ trong ngoặc kép của yêu cầu xuất hiện: ${seen.join(", ")}` : ""})`;
@@ -52,9 +55,10 @@ function quotedPhrases(request: string): string[] {
 export function reviewPrompt(i: ReviewInput, maxChars = 36_000): ChatMessage[] {
   const parts: string[] = [];
   const last = i.requests[i.requests.length - 1] ?? "";
-  const quoted = quotedPhrases(last);
+  const quoted = quotedPhrases([last, ...(i.added ?? [])].join("\n"));
   if (i.requests.length > 1) parts.push("## Yêu cầu trước đó (bối cảnh)\n" + i.requests.slice(0, -1).map((r) => "- " + clip(r, 500)).join("\n"));
   parts.push("## Yêu cầu cần soát\n" + clip(last, 6000));
+  if (i.added?.length) parts.push("## Người dùng nhắn thêm khi đang làm (mâu thuẫn với yêu cầu trên thì theo lời sau)\n" + i.added.slice(-5).map((r) => "- " + clip(r, 1500)).join("\n"));
   const per = Math.floor((maxChars * 0.55) / Math.max(1, i.files.length));
   const src = Math.floor((maxChars * 0.3) / Math.max(1, i.sources.length));
   if (i.sources.length) parts.push("## Dữ liệu nguồn agent đã đọc\n" + i.sources.map((s) => `### ${s.name}\n${clip(s.text, src)}`).join("\n\n"));

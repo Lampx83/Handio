@@ -600,6 +600,7 @@ export function builtinTools(env: Env): Tool[] {
             continue;
           }
           if (office && OFFICE_RE.test(f)) {
+            if (basename(f).startsWith("~$")) continue; // tệp khoá tạm của Office
             const units = data.length > 25_000_000 || officeLeft-- <= 0 ? null : await office.units(data, f).catch(() => null);
             if (!units) {
               missed.push(relPath(ctx, f));

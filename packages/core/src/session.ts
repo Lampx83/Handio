@@ -1276,7 +1276,7 @@ export class Agent {
     for (const p of await this.turnFiles()) {
       const seen = files.length;
       try {
-        if (seen >= 6) continue;
+        if (seen >= 6 || signal?.aborted) continue;
         const bytes = await s.o.env.readBytes(p);
         if (bytes.length > 5_000_000) continue;
         if (isOfficeFile(p)) files.push({ path: relPath(s.ctx, p), text: formatSections(await readDocumentSections(bytes, extOf(p)), 0, 1_000_000) }); // reviewPrompt tự cắt; số đo phải đếm trên cả tệp
@@ -1304,7 +1304,8 @@ export class Agent {
       }
       return made.has(path) ? [] : [{ name: `${c.name} ${path}`.trim(), text: m.content }];
     }).slice(-8);
-    const requests = [...this.before, this.asks.join("\n\n[Người dùng nhắn thêm khi đang làm; mâu thuẫn với ý trên thì theo ý này]\n")];
+    const requests = [...this.before, this.asks[0] ?? ""];
+    if (signal?.aborted) throw new LlmError("Đã dừng.", 0, "abort"); // bấm Dừng khi đang đọc tệp: sự kiện abort không bắn lại cho người nghe gắn sau
     s.emit({ type: "notice", level: "info", text: "Đang soát lại kết quả so với yêu cầu…" });
     let problems: string[];
     // người soát là bước phụ: máy chủ bận thì bỏ qua, không bắt người dùng chờ kết quả đã làm xong
@@ -1314,7 +1315,7 @@ export class Agent {
     const timer = setTimeout(onStop, 90_000);
     try {
       const maxChars = Math.floor(Math.min(48_000, (s.ctxLimit() - 4000) * s.deltaCharsPerToken * 0.7));
-      const r = await s.o.llm.chat(reviewPrompt({ requests, files, sources, report, omitted }, maxChars), { maxTokens: 2048 + THINK_AUTO, temperature: 0.1, thinking: true, thinkingBudget: THINK_AUTO, signal: stop.signal, retries: 0, serverRetries: 0 });
+      const r = await s.o.llm.chat(reviewPrompt({ requests, added: this.asks.slice(1), files, sources, report, omitted }, maxChars), { maxTokens: 2048 + THINK_AUTO, temperature: 0.1, thinking: true, thinkingBudget: THINK_AUTO, signal: stop.signal, retries: 0, serverRetries: 0 });
       s.promptTokens += r.usage.prompt_tokens ?? 0;
       s.completionTokens += r.usage.completion_tokens ?? 0;
       s.cachedTokens += r.usage.prompt_tokens_details?.cached_tokens ?? 0;

@@ -292,13 +292,17 @@ export class LlmClient {
     try {
       assertSecureEndpoint(c.baseUrl, c.allowInsecure);
       const r = await this.fetchImpl(c.baseUrl.replace(/\/+$/, "") + "/models", { headers: await this.headers("application/json"), signal, redirect: "error" });
-      if (!r.ok) return 0;
+      if (!r.ok) {
+        if (r.status === 401) this.windowRetry.delete(k); // chưa đăng nhập xong
+        return 0;
+      }
       const j = (await r.json()) as { data?: { id?: unknown; max_model_len?: unknown }[] };
       const n = Number((Array.isArray(j.data) ? j.data : []).find((m) => m?.id === c.model)?.max_model_len);
       const win = Number.isFinite(n) && n >= 4096 ? Math.floor(n) : 0;
       this.windows.set(k, win);
       return win;
     } catch {
+      if (signal?.aborted) this.windowRetry.delete(k);
       return 0;
     }
   }

@@ -30,8 +30,10 @@ const LABEL: Record<Agg, string> = { sum: "tổng", avg: "trung bình", count: "
 const key = (s: unknown): string => fold(String(s ?? "")).replace(/[\s_]+/g, " ").trim();
 /** So GIÁ TRỊ: chỉ bỏ qua hoa thường và khoảng trắng. Không bỏ dấu: "Hùng" và "Hưng" là hai người. */
 const val = (s: unknown): string => String(s ?? "").normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
-/** Ô nhãn của dòng tổng có sẵn trong bảng. "Tổng hợp", "Tổng công ty" là dữ liệu thường. */
-const TOTAL_RE = /^(tổng|tổng số|cộng|tổng cộng\b.*|total|grand total|sum)\s*:?$/iu;
+/** Nhãn chắc chắn là dòng tổng khi chỉ có một trong cột. */
+const TOTAL_RE = /^(tổng|tổng số|tổng cộng|total|grand total)\s*:?$/iu;
+/** Nhãn CÓ THỂ là dòng tổng ("Cộng nhóm A", "Tổng tiền") nhưng cũng có thể là dữ liệu ("Tổng công ty", loại "Cộng"/"Trừ"): chỉ loại khi khớp số. */
+const MAYBE_RE = /^(tổng|cộng|total|grand total|sum)(?![\p{L}\p{N}])/iu;
 /** Bỏ sai số dấu phẩy động (0,1 + 0,2) mà không làm tròn dữ liệu thật. */
 const num = (n: number): string => String(Number(n.toPrecision(14)));
 
@@ -73,18 +75,50 @@ export function tableStats(table: string[][], q: StatsQuery, typed = false): Sta
     throw new Error(`Không có cột ${miss.map((m) => `“${m}”`).join(", ") || "được hỏi"}. Các cột đang có: ${have.join(", ")}.`);
   }
   const headers = table[hi].map((c) => c.trim());
-  const at = (c: string): number => headers.findIndex((h) => key(h) === key(c));
-  const askedTotal = where.some((w) => TOTAL_RE.test(String(w.value).trim()));
-  const isTotal = (r: string[]) => !askedTotal && r.some((c) => TOTAL_RE.test((c ?? "").normalize("NFC").trim()));
+  const at = (c: string): number => {
+    const exact = headers.findIndex((h) => val(h) === val(c)); // "Mục thu" và "Mức thu" là hai cột: đúng dấu trước, không có mới bỏ dấu
+    if (exact >= 0) return exact;
+    const near = headers.map((h, i) => (key(h) === key(c) ? i : -1)).filter((i) => i >= 0);
+    if (new Set(near.map((i) => val(headers[i]))).size > 1) throw new Error(`Tên cột “${c}” khớp nhiều cột: ${near.map((i) => headers[i]).join(", ")}. Hãy ghi đúng dấu.`);
+    return near[0] ?? -1;
+  };
   const filled = table.slice(hi + 1).filter((r) => r.some((c) => (c ?? "").trim() !== ""));
-  const data = filled.filter((r) => !isTotal(r));
   const cell = (r: string[], i: number): string => (r[i] ?? "").trim();
   const locs = new Map<number, "vi" | "en">();
   const loc = (i: number): "vi" | "en" => {
     if (typed) return "en";
-    if (!locs.has(i)) locs.set(i, columnLocale(data.map((r) => cell(r, i))));
+    if (!locs.has(i)) locs.set(i, columnLocale(filled.map((r) => cell(r, i))));
     return locs.get(i)!;
   };
+  const askedTotal = where.some((w) => (w.op === "=" || w.op === "contains") && MAYBE_RE.test(String(w.value).normalize("NFC").trim()));
+  const labelAt = (r: string[], re: RegExp): number => r.findIndex((c) => re.test((c ?? "").normalize("NFC").trim()));
+  const labelOf = (r: string[]): string => cell(r, labelAt(r, MAYBE_RE));
+  const totals = new Set<string[]>();
+  if (!askedTotal) {
+    const asked = q.values.filter((v) => v.column && v.agg !== "count").map((v) => at(v.column!));
+    const cols = asked.length ? asked : headers.map((_, i) => i);
+    let since: string[][] = []; // các dòng từ sau dòng tổng gần nhất
+    const all: string[][] = [];
+    const fits = (r: string[], above: string[][]): boolean =>
+      above.length > 1 &&
+      cols.some((i) => {
+        const n = toNumber(cell(r, i), loc(i));
+        const s = above.reduce((a, x) => a + (toNumber(cell(x, i), loc(i)) ?? 0), 0);
+        return !!n && Math.abs(n - s) <= Math.max(1e-6, Math.abs(s) * 1e-9);
+      });
+    for (const r of filled) {
+      const i = labelAt(r, TOTAL_RE);
+      const sure = i >= 0 && filled.filter((x) => val(cell(x, i)) === val(cell(r, i))).length === 1;
+      if (sure || (labelAt(r, MAYBE_RE) >= 0 && (fits(r, since) || fits(r, all)))) {
+        totals.add(r);
+        since = [];
+      } else {
+        since.push(r);
+        all.push(r);
+      }
+    }
+  }
+  const data = filled.filter((r) => !totals.has(r));
   const test = (r: string[], w: NonNullable<StatsQuery["where"]>[number]): boolean => {
     const i = at(w.column);
     const raw = cell(r, i);
@@ -123,7 +157,10 @@ export function tableStats(table: string[][], q: StatsQuery, typed = false): Sta
   const nGroups = list.length;
   if (gi.length) list = list.slice(0, Math.max(1, Math.min(Math.floor(Number(q.limit) || 200), 200)));
   const notes: string[] = [];
-  if (data.length < filled.length) notes.push(`Đã bỏ ${filled.length - data.length} dòng tổng có sẵn trong bảng (“${filled.find(isTotal)!.find((c) => TOTAL_RE.test((c ?? "").normalize("NFC").trim()))}”) để không cộng trùng.`);
+  const names = (list: string[][]) => [...new Set(list.map(labelOf))].slice(0, 4).map((x) => `“${x}”`).join(", ");
+  if (totals.size) notes.push(`Đã bỏ ${totals.size} dòng tổng có sẵn trong bảng (${names([...totals])}) để không cộng trùng.`);
+  const unsure = askedTotal ? [] : rows.filter((r) => labelAt(r, MAYBE_RE) >= 0);
+  if (unsure.length) notes.push(`⚠ ${unsure.length} dòng có nhãn ${names(unsure)} vẫn được tính vì không chắc là dòng tổng. Nếu đó là dòng tổng thì loại bằng where (op "!=").`);
   if (!rows.length && data.length)
     for (const w of where.filter((x) => x.op === "=" || x.op === "contains")) {
       const seen = [...new Set(data.map((r) => cell(r, at(w.column))).filter(Boolean))];
