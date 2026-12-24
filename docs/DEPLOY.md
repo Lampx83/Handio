@@ -146,4 +146,4 @@ NEU_MOCK=1 npm run desktop       # thêm mẫu "Demo giả lập" trong Cài đ�
 - Hàm Excel hiếm chưa được tính kiểm (Excel tự tính khi mở).
 - Windows: các phần chạy lệnh/đường dẫn chủ yếu được thử trên macOS/Linux.
 - Chưa có hook/MCP/skill như Claude Code (sẽ thêm sau, phải đi kèm cơ chế tin cậy).
-- Mô hình Qwen3.5 với cửa sổ ngữ cảnh ~32k token: việc dài cần `/compact`; tài liệu rất dài đọc theo trang (`offset`).
+- Cửa sổ ngữ cảnh lấy theo `max_model_len` máy chủ báo ở `/models`, tối đa 65.536 token (không đọc được thì 32.768). Muốn dài hơn 32k phải nâng `--max-model-len` của vLLM. Tài liệu rất dài vẫn đọc theo trang (`offset`).

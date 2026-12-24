@@ -1,6 +1,6 @@
 # Bộ eval hành vi của agent
 
-Trả lời câu hỏi: **một thay đổi có làm agent làm việc tốt hơn không?** Kiểm thử `FakeLlm` chỉ chứng minh mã chạy đúng; bộ này chạy agent thật với mô hình thật trên 14 bài có dữ liệu giả, rồi chấm **kết quả cuối** (tệp, máy chủ đang chạy, trang web, lời cuối), không chấm đường đi.
+Trả lời câu hỏi: **một thay đổi có làm agent làm việc tốt hơn không?** Kiểm thử `FakeLlm` chỉ chứng minh mã chạy đúng; bộ này chạy agent thật với mô hình thật trên 20 bài có dữ liệu giả, rồi chấm **kết quả cuối** (tệp, máy chủ đang chạy, trang web, lời cuối), không chấm đường đi.
 
 Gọi mô hình thật chỉ khi bạn chạy lệnh; không nằm trong `npx vitest run` hay CI.
 
@@ -20,6 +20,17 @@ Thông tin đăng nhập giống [`labs/code-bench`](../code-bench/README.md): �
 Các bài chạy lần lượt vì máy chủ chỉ có một GPU; mỗi bài giới hạn 15 phút (`--timeout-min`). Kết quả nằm ngoài kho, ở `$TMPDIR/handio-agent-eval/<lần-chạy>/` (đổi bằng `--out`): `report.md`, `summary.json`, và `<bài>/<lần>/` gồm `app/`, `agent.log`, `checks.json`.
 
 Mã thoát: 0 khi mọi bài regression đạt; 1 khi có bài regression hỏng hoặc bị tụt (lúc `--compare`); 2 khi sai cấu hình, không kết nối được.
+
+## Chạy trên máy chủ
+
+Mỗi bài một container, không có Internet, chạy song song. Cần Docker và mạng Docker của mô hình. Khoá được đọc từ tệp bởi một cầu nối riêng, agent không thấy.
+
+```bash
+MO_HINH=http://<máy>:8000 TEP_KHOA=/đường/dẫn/khoá MANG=<mạng> labs/agent-eval/server/chay.sh <tên-lượt> <thư-mục-ra> [k] [song-song] [bài,bài…]
+node labs/agent-eval/run.mjs --merge <thư-mục-ra>        # gộp lại báo cáo (chay.sh đã tự làm)
+```
+
+Bật tắt từng phần để biết phần nào có ích: `HANDIO_EVAL_SETTINGS='{"autoThink":false,"review":false}'`.
 
 ## So sánh trước/sau một thay đổi
 
@@ -54,6 +65,12 @@ Một bài capability đạt k/k ở hai lần chạy liên tiếp thì chuyển
 | 12 luong-nhieu-buoc | capability | Code | Làm trang nhiều bước, phải tự đi hết luồng |
 | 13 xlsx-cong-thuc | capability | Work | Excel phải có công thức sống |
 | 14 design-poster | capability | Design | Mốc đầu cho tab Design |
+| 15 tai-lieu-dai | capability | Work | Văn bản dài hơn cửa sổ ngữ cảnh, quy định sửa đổi nằm ở cuối |
+| 16 doi-chieu-nhieu-tep | capability | Work | Đối chiếu nhiều báo cáo với bảng tổng hợp |
+| 17 xep-lich-thi | capability | Work | Nhiều ràng buộc phải thoả cùng lúc |
+| 18 diem-tich-luy | capability | Code | Bộ thử có sẵn không bao hết quy định trong README |
+| 19 docx-sua-nhieu-cho | capability | Work | Sửa nhiều chỗ trong một tệp Word, giữ phần còn lại |
+| 20 nhieu-rang-buoc | capability | Work | Văn bản có nhiều yêu cầu đếm được |
 
 ## Thêm bài
 
