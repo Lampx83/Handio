@@ -1247,30 +1247,53 @@ export class Agent {
     const names = [...new Set([...namedFiles(request), ...namedFiles(report)])].slice(0, 20);
     if (!names.length) return null;
     const have = new Set<string>();
+    const all: string[] = [];
     let n = 0;
     for await (const f of walk(s.ctx, s.ctx.root)) {
       have.add(basename(f).normalize("NFC").toLowerCase());
+      all.push(f);
       if (++n > 5000) return null; // dự án quá lớn: không đủ căn cứ để nói "không có"
     }
     // "Ghi chú tháng 5.md" bị tách thành "5.md": có tệp thật kết thúc bằng " 5.md" là được
     const isThere = (x: string) => have.has(x) || [...have].some((h) => h.endsWith(" " + x));
     const missing = names.filter((x) => !isThere(basename(x).normalize("NFC").toLowerCase()));
-    if (!missing.length) return null;
+    const made = await this.turnFiles();
+    const wrote = made.map((p) => relPath(s.ctx, p));
+    if (!missing.length) {
+      // người dùng chỉ nêu tên tệp ("ghi sai-lech.csv") mà agent tự lập thư mục mới để chứa: người dùng tìm ở gốc dự án sẽ không thấy
+      const low = request.normalize("NFC").toLowerCase();
+      const astray = wrote.filter((p) => {
+        const [top, ...rest] = p.split("/");
+        const name = basename(p).normalize("NFC").toLowerCase();
+        return (
+          rest.length > 0 && !low.includes(top.normalize("NFC").toLowerCase()) && namedFiles(request).some((x) => x.normalize("NFC").toLowerCase() === name) &&
+          !all.some((f) => relPath(s.ctx, f).normalize("NFC").toLowerCase() === name) && all.every((f) => !relPath(s.ctx, f).startsWith(top + "/") || made.includes(f))
+        );
+      });
+      if (!astray.length) return null;
+      this.filesChecked = true;
+      s.emit({ type: "notice", level: "info", text: "Đang kiểm tra lại vị trí tệp kết quả…" });
+      return `[Hệ thống] Người dùng chỉ nêu tên ${astray.map((p) => basename(p)).join(", ")}, không nêu thư mục, nhưng bạn đã tự lập thư mục mới: ${astray.join(", ")}. Hãy chuyển tệp ra gốc dự án (đúng tên người dùng nêu), trừ khi thư mục đó thật sự cần thiết. Rồi báo cáo lại với đường dẫn đúng.`;
+    }
     this.filesChecked = true;
-    const wrote = (await this.turnFiles()).map((p) => relPath(s.ctx, p));
     s.emit({ type: "notice", level: "info", text: "Đang kiểm tra lại tên tệp kết quả…" });
     return `[Hệ thống] Trong dự án KHÔNG có tệp: ${missing.join(", ")} (được nhắc trong yêu cầu hoặc trong báo cáo của bạn). Tệp bạn thật sự vừa ghi: ${wrote.join(", ") || "(không có)"}. Nếu người dùng cần tệp đó thì tạo ngay với đúng tên và đủ nội dung; nếu tệp nguồn bị bạn ghi đè nhầm thì trả lại như cũ. Nếu tên đó chỉ là ví dụ hoặc đã được xoá/đổi tên theo yêu cầu thì bỏ qua. Rồi báo cáo lại, chỉ nêu tệp có thật.`;
   }
 
-  private reviewed = false;
+  /** Số lượt soát đã làm trong lượt này; `clean` = lượt gần nhất không thấy lỗi (hoặc không soát được). */
+  private reviews = 0;
+  private clean = false;
+  private reviewedAt = 0;
   /** Yêu cầu của lượt này (gồm lời nhắn gửi giữa lượt) và hai lượt trước: giữ riêng vì hội thoại có thể bị tóm tắt giữa chừng. */
   private asks: string[] = [];
   private before: string[] = [];
-  /** Một lần gọi riêng đối chiếu yêu cầu gốc với nội dung thật của tệp. Trả lời nhắc sửa, hoặc null (đạt, đã tắt, hoặc người soát hỏng). */
+  /** Một lần gọi riêng đối chiếu yêu cầu gốc với nội dung thật của tệp; sửa theo góp ý xong thì soát lại đúng một lần nữa (sửa vội hay làm hỏng chỗ khác). Trả lời nhắc sửa, hoặc null (đạt, đã tắt, hoặc người soát hỏng). */
   private async independentReview(report: string, signal?: AbortSignal): Promise<string | null> {
     const s = this.s;
-    if (this.reviewed || s.o.getSettings().review === false || this.tokNudged || !s.turnLog.lastEdit || this.task.chars < 40) return null;
-    this.reviewed = true;
+    if (this.clean || this.reviews >= 2 || (this.reviews === 1 && s.turnLog.lastEdit <= this.reviewedAt) || s.o.getSettings().review === false || this.tokNudged || !s.turnLog.lastEdit || this.task.chars < 40) return null;
+    this.reviews++;
+    this.clean = true;
+    this.reviewedAt = s.turnLog.lastEdit;
     const files: { path: string; text: string }[] = [];
     const omitted: string[] = [];
     for (const p of await this.turnFiles()) {
@@ -1328,6 +1351,7 @@ export class Agent {
       signal?.removeEventListener("abort", onStop);
     }
     if (!problems.length) return null;
+    this.clean = false;
     s.emit({ type: "notice", level: "info", text: `Soát lại thấy ${problems.length} điểm cần xem, đang xử lý…` });
     return `[Hệ thống] Một người soát độc lập đã đối chiếu tệp của bạn với yêu cầu và nêu:\n${problems.map((p, i) => `${i + 1}. ${p}`).join("\n")}\nKiểm từng điểm với nguồn và yêu cầu: điểm nào đúng thì sửa ngay trong tệp, điểm nào sai thì bỏ qua. Xong thì báo cáo lại kết quả cuối cho người dùng (ngắn, đầy đủ, không nhắc tới người soát).`;
   }
@@ -1531,7 +1555,8 @@ export class Agent {
     this.firstCall = true;
     this.fixing = this.skipThink = false;
     this.autoThinks = this.failsInRow = 0;
-    this.filesChecked = this.reviewed = false;
+    this.filesChecked = this.clean = false;
+    this.reviews = 0;
     if (this.depth === 0) await s.loadWindow();
     this.nudges = 0;
     this.cutNudged = false;

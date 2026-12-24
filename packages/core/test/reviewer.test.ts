@@ -8,13 +8,14 @@ const notes = (ev: any[]) => ev.filter((e) => e.type === "notice").map((e) => e.
 const opt = (review: any, extra: any = {}) => ({ profile: "design" as const, review, ...extra });
 
 describe("người soát độc lập", () => {
-  it("thấy yêu cầu gốc và nội dung thật của tệp; có lỗi thì agent sửa, chỉ một vòng", async () => {
+  it("thấy yêu cầu gốc và nội dung thật của tệp; có lỗi thì agent sửa, soát lại đúng một lần nữa", async () => {
     const { c, llm, env, events } = await makeController(
       [write("ghi-chu.md", "# Mở đầu\nA\n"), { text: "Đã xong đủ 3 mục." }, { calls: [{ name: "edit_file", args: { path: "ghi-chu.md", old_string: "A\n", new_string: "A\n# Nội dung\nB\n# Kết luận\nC\n" } }] }, { text: "Đã tạo ghi-chu.md đủ 3 mục." }],
       opt(() => '{"problems":["Thiếu mục Nội dung và Kết luận"]}'),
     );
     await c.send(ASK);
-    expect(llm.reviews).toHaveLength(1);
+    expect(llm.reviews).toHaveLength(2); // người soát giả lúc nào cũng nêu lỗi: vẫn dừng sau hai lần
+    expect(llm.reviews[1].messages[1].content).toContain("# Kết luận");
     const p = llm.reviews[0].messages[1].content!;
     expect(p).toContain(ASK);
     expect(p).toContain("# Mở đầu\nA");
@@ -22,6 +23,21 @@ describe("người soát độc lập", () => {
     expect(llm.calls[2].messages.at(-1)!.content).toContain("Thiếu mục Nội dung và Kết luận");
     expect(new TextDecoder().decode(await env.readBytes("/ws/ghi-chu.md"))).toContain("# Kết luận");
     expect(notes(events)).toMatch(/Soát lại.*1 điểm/);
+  });
+  it("agent không sửa gì sau góp ý: không soát lại", async () => {
+    const m = await makeController([write("ghi-chu.md", "x"), { text: "Xong." }, { text: "Góp ý không đúng, giữ nguyên." }], opt(() => '{"problems":["Sai gì đó"]}'));
+    await m.c.send(ASK);
+    expect(m.llm.reviews).toHaveLength(1);
+  });
+  it("chỉ nêu tên tệp mà agent tự lập thư mục mới: nhắc chuyển ra gốc; thư mục có sẵn hoặc được nêu thì thôi", async () => {
+    const run = async (ask: string, seed: Record<string, string> = {}) => {
+      const m = await makeController([write("bai-lam/sai-lech.csv", "a"), { text: "Đã tạo bai-lam/sai-lech.csv." }, write("sai-lech.csv", "a"), { text: "Đã tạo sai-lech.csv." }], opt(() => '{"problems":[]}', { seed }));
+      await m.c.send(ask);
+      return m.llm.calls.length;
+    };
+    expect(await run("Đối chiếu các báo cáo rồi ghi kết quả vào sai-lech.csv nhé")).toBe(4);
+    expect(await run("Đối chiếu các báo cáo rồi ghi sai-lech.csv vào thư mục bai-lam")).toBe(2);
+    expect(await run("Đối chiếu các báo cáo rồi ghi kết quả vào sai-lech.csv nhé", { "bai-lam/cu.txt": "x" })).toBe(2);
   });
   it("không lỗi thì kết thúc luôn", async () => {
     const { c, llm } = await makeController([write("ghi-chu.md", "x"), { text: "xong" }], opt(() => '{"problems":[]}'));
