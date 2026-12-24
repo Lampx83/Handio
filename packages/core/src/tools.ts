@@ -242,9 +242,22 @@ export async function similarPaths(ctx: ToolContext, abs: string): Promise<strin
 }
 
 /** Bộ đọc Word/Excel/PowerPoint/PDF do office/tools.ts đăng ký (tools.ts không import ngược lại office). Khoá theo môi trường. */
-type OfficeReader = (ctx: ToolContext, a: any) => Promise<string>;
+interface OfficeReader {
+  read: (ctx: ToolContext, a: any) => Promise<string>;
+  /** Từng phần kèm vị trí ("đoạn 3", "KP!A2:C2", "slide 4") để grep. */
+  units: (bytes: Uint8Array, path: string) => Promise<{ loc: string; text: string }[]>;
+}
 const officeReaders = new WeakMap<object, OfficeReader>();
-export const registerOfficeReader = (env: object, fn: OfficeReader): void => void officeReaders.set(env, fn);
+export const registerOfficeReader = (env: object, r: OfficeReader): void => void officeReaders.set(env, r);
+const OFFICE_RE = /\.(docx|xlsx|xlsm|pptx|pdf)$/i;
+/** Dòng dài: hiện đoạn quanh chỗ khớp, không phải 200 ký tự đầu (chỗ khớp có thể nằm cuối đoạn văn). */
+const around = (line: string, at: number, len: number): string => {
+  const t = line.trim();
+  if (t.length <= 200) return t;
+  const from = Math.max(0, at - 50);
+  const to = Math.min(line.length, from + 300, Math.max(from + 160, at + len + 50));
+  return (from > 0 ? "…" : "") + line.slice(from, to).trim() + (to < line.length ? "…" : "");
+};
 
 export async function readText(ctx: ToolContext, p: string): Promise<string> {
   const data = await ctx.env.readBytes(p);
@@ -471,8 +484,8 @@ export function builtinTools(env: Env): Tool[] {
         if (!st) throw new ToolError(`Không có file ${a.path}.${await similarPaths(ctx, p)}`, "not_found");
         if (st.isDir) throw new ToolError(`${a.path} là thư mục; dùng list_dir.`, "wrong_type");
         // mô hình hay gọi nhầm read_file cho tệp văn phòng: đọc luôn thay vì bắt gọi lại bằng read_document (offset ở đây là số dòng nên bỏ qua)
-        const office = /\.(docx|xlsx|xlsm|pptx|pdf)$/i.test(p) ? officeReaders.get(ctx.env) : undefined;
-        if (office) return office(ctx, { path: a.path });
+        const office = OFFICE_RE.test(p) ? officeReaders.get(ctx.env) : undefined;
+        if (office) return office.read(ctx, { path: a.path });
         const text = await readText(ctx, p);
         ctx.readFiles.set(p, st.mtimeMs);
         const lines = text.split("\n");
@@ -533,8 +546,8 @@ export function builtinTools(env: Env): Tool[] {
     },
     {
       name: "grep", kind: "read", readonly: true, pathArg: "path",
-      description: "Search file contents with a regex; returns file:line:text.",
-      parameters: { type: "object", properties: { pattern: S, path: S, glob: { type: "string", description: "filter by file name, e.g. '*.py'" }, ignore_case: { type: "boolean" } }, required: ["pattern"] },
+      description: "Search file contents with a regex; returns file:line:text. Also searches inside Word, Excel, PowerPoint and PDF files (location = paragraph, cell or slide): the fastest way to collect every matching passage of a long document.",
+      parameters: { type: "object", properties: { pattern: S, path: S, glob: { type: "string", description: "filter by file name, e.g. '*.py'" }, ignore_case: { type: "boolean" }, offset: { type: "integer", description: "skip the first N matches (continue a cut list)" } }, required: ["pattern"] },
       summarize: (a) => `${a.pattern ?? ""}${a.path && a.path !== "." ? " in " + a.path : ""}`,
       async run(ctx, a) {
         let rx: RegExp;
@@ -548,7 +561,24 @@ export function builtinTools(env: Env): Tool[] {
         if (!st) throw new ToolError(`Không có ${a.path}.${await similarPaths(ctx, base)}`, "not_found");
         const files: AsyncIterable<string> = st.isFile ? (async function* () { yield base; })() : walk(ctx, base);
         const out: string[] = [];
+        const max = st.isFile ? 200 : 100;
+        const from = Math.max(0, Math.floor(Number(a.offset) || 0));
+        let skip = from;
+        let size = 0;
+        const office = officeReaders.get(ctx.env);
         let scanned = 0;
+        let officeLeft = 60;
+        let binary = false;
+        const hit = (f: string, loc: string | number, line: string): boolean => {
+          const m = rx.exec(line);
+          if (!m || skip-- > 0) return false;
+          const row = `${relPath(ctx, f)}:${loc}:${around(line, m.index, m[0].length)}`;
+          if (out.length >= max || (out.length && size + row.length > (ctx.maxOut ?? Infinity) - 200)) return true;
+          size += row.length + 1;
+          out.push(row);
+          return false;
+        };
+        const full = () => out.join("\n") + `\n… (mới hiện ${out.length} kết quả, CÒN NỮA: gọi lại với offset=${from + out.length} để xem tiếp, hoặc thu hẹp tìm kiếm)`;
         for await (const f of files) {
           if (a.glob && !matchGlob(a.glob, relPath(ctx, f))) continue;
           if (++scanned > 5000) break;
@@ -558,14 +588,20 @@ export function builtinTools(env: Env): Tool[] {
           } catch {
             continue;
           }
-          if (data.length > 1_000_000 || data.subarray(0, 8000).includes(0)) continue;
+          if (office && OFFICE_RE.test(f)) {
+            if (data.length > 25_000_000 || officeLeft-- <= 0) continue;
+            const units = await office.units(data, f).catch(() => []);
+            for (const u of units) for (const line of u.text.split("\n")) if (hit(f, u.loc, line.normalize("NFC"))) return full();
+            continue;
+          }
+          if (data.length > 1_000_000 || data.subarray(0, 8000).includes(0)) {
+            binary = true;
+            continue;
+          }
           const lines = dec.decode(data).split("\n");
-          for (let i = 0; i < lines.length; i++)
-            if (rx.test(lines[i])) {
-              out.push(`${relPath(ctx, f)}:${i + 1}:${lines[i].trim().slice(0, 200)}`);
-              if (out.length >= 100) return out.join("\n") + "\n… (dừng ở 100 kết quả, hãy thu hẹp tìm kiếm)";
-            }
+          for (let i = 0; i < lines.length; i++) if (hit(f, i + 1, lines[i])) return full();
         }
+        if (!out.length && binary && st.isFile) throw new ToolError(`${a.path} là tệp nhị phân hoặc quá lớn nên grep không tìm bên trong được.`, "binary");
         return out.length ? out.join("\n") : "(không có kết quả)";
       },
     },

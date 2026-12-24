@@ -207,7 +207,7 @@ async function readOffice(ctx: ToolContext, a: any): Promise<string> {
 }
 
 export function officeTools(env: Env): Tool[] {
-  registerOfficeReader(env, readOffice);
+  registerOfficeReader(env, { read: readOffice, units: async (bytes, path) => (await documentUnits(bytes, extOf(path))).units });
   const tools: Tool[] = [
     {
       name: "read_document", kind: "read", readonly: true, pathArg: "path",
