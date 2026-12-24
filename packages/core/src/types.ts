@@ -110,6 +110,8 @@ export interface Settings {
   thinking: boolean;
   /** Tự suy luận trước khi làm việc khó hoặc khi đang kẹt (mặc định bật). */
   autoThink?: boolean;
+  /** Soát độc lập trước khi báo xong một việc có tạo/sửa tệp (mặc định bật). */
+  review?: boolean;
   allowInsecureHttp: boolean;
   mode: Mode;
   maxSteps: number;

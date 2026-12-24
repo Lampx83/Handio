@@ -4,6 +4,8 @@ import { pageTools, parsePageSteps } from "./page-check";
 import { brandText } from "./brand";
 import type { Env, PageStep } from "./env";
 import { THINK_AUTO, thinkBudget } from "./effort";
+import { namedFiles, parseReview, reviewPrompt } from "./reviewer";
+import { extOf, formatSections, isOfficeFile, readDocumentSections } from "./office/readdoc";
 import { classifyPrompt, type TaskKind } from "./task-profile";
 import { LlmClient, LlmError, type ChatMessage, type ChatResult, type ToolSchema } from "./llm";
 import { loadDesignMd } from "./design-md";
@@ -14,7 +16,7 @@ import { builtinTools, IGNORE_DIRS, readText, relPath, resolveSafe, restampUndo,
 import { dangerousReason, isReadonlySegment, parseCommand, shellOf } from "./shell";
 import { listChanges, revertChanges, trackExec, type RevertResult } from "./changes";
 import { isInternalUser } from "./projects";
-import { dirname, join } from "./path";
+import { basename, dirname, join } from "./path";
 import { isSensitivePath } from "./sensitive";
 import { officeTools } from "./office/tools";
 import { workTools } from "./office/work-tools";
@@ -64,6 +66,8 @@ const BULKY_ARGS = new Set(["write_file", "edit_file", "create_docx", "create_xl
 const prunedArgNote = (n: number) => `[${n} ký tự đã ghi vào tệp; lược bớt khỏi lịch sử để tiết kiệm ngữ cảnh, đọc lại bằng read_file nếu cần]`;
 const PRUNED_ARG_RE = /ký tự đã ghi vào tệp; lược bớt khỏi lịch sử/;
 const MAX_TOOL_CHARS = 12000;
+/** Công cụ cho dữ liệu nguồn: kết quả được đưa cho người soát đối chiếu. */
+const REVIEW_SOURCES = new Set(["read_file", "read_document", "table_stats", "find_in_documents", "calc", "grep"]);
 const DEFAULT_CTX = 32768;
 const AUTO_CTX_MAX = 65536;
 /** Số tin nhắn cũ tối đa giữ lại sau các lần tóm tắt (đủ cho phiên rất dài, không phình mãi). */
@@ -854,6 +858,10 @@ export class Session {
 
   // ---------------------------------------------------------------- lượt hỏi, thay đổi, quay lại
   /** Bắt đầu một lượt hỏi của người dùng (gắn mọi thay đổi sau đó vào lượt này). */
+  /** Tin nhắn này là yêu cầu người dùng mở đầu một lượt (không phải lời nhắc của hệ thống)? */
+  isTurnStart(m: ChatMessage): boolean {
+    return this.turnMarks.has(m);
+  }
   beginTurn(userMsg: ChatMessage): void {
     this.ctx.turn = ++this.turnNo;
     this.turnMarks.set(userMsg, this.ctx.turn);
@@ -1219,6 +1227,90 @@ export class Agent {
     return "[Hệ thống] Trang tải được không lỗi, nhưng CHƯA ai bấm thử: lỗi kiểu \"X is not defined\" trong hàm xử lý sự kiện chỉ nổ khi người dùng bấm nút. Gọi check_page với steps đi hết luồng chính của ứng dụng (ví dụ bấm nút bắt đầu, chọn/nhập, bấm nộp/lưu, rồi expect_text kết quả), sửa mọi lỗi nó báo, rồi mới báo xong.";
   }
 
+  /** Tệp agent đã tạo/sửa trong lượt này và còn tồn tại. */
+  private async turnFiles(): Promise<string[]> {
+    const s = this.s;
+    const out: string[] = [];
+    for (const p of new Set(s.ctx.undoStack.filter((u) => u.turn === s.ctx.turn).map((u) => u.path))) if (await s.o.env.stat(p).catch(() => null)) out.push(p);
+    return out;
+  }
+
+  private filesChecked = false;
+  /**
+   * Bộ đo thật: agent ghi vào diem.xlsx rồi báo "đã tạo bang-diem.xlsx". Tên tệp trong yêu cầu hoặc báo cáo mà không có thật trong dự án thì nhắc
+   * MỘT lần. Kiểm bằng mã, không cần mô hình.
+   */
+  private async missingFiles(request: string, report: string): Promise<string | null> {
+    const s = this.s;
+    if (this.filesChecked || !s.turnLog.lastEdit) return null;
+    const names = [...new Set([...namedFiles(request), ...namedFiles(report)])].slice(0, 20);
+    if (!names.length) return null;
+    const have = new Set<string>();
+    let n = 0;
+    for await (const f of walk(s.ctx, s.ctx.root)) {
+      have.add(basename(f).normalize("NFC").toLowerCase());
+      if (++n > 5000) return null; // dự án quá lớn: không đủ căn cứ để nói "không có"
+    }
+    const missing = names.filter((x) => !have.has(basename(x).normalize("NFC").toLowerCase()));
+    if (!missing.length) return null;
+    this.filesChecked = true;
+    const wrote = (await this.turnFiles()).map((p) => relPath(s.ctx, p));
+    s.emit({ type: "notice", level: "info", text: "Đang kiểm tra lại tên tệp kết quả…" });
+    return `[Hệ thống] Trong dự án KHÔNG có tệp: ${missing.join(", ")} (được nhắc trong yêu cầu hoặc trong báo cáo của bạn). Tệp bạn thật sự vừa ghi: ${wrote.join(", ") || "(không có)"}. Nếu người dùng cần tệp đó thì tạo ngay với đúng tên và đủ nội dung; nếu tệp nguồn bị bạn ghi đè nhầm thì trả lại như cũ. Nếu tên đó chỉ là ví dụ hoặc đã được xoá/đổi tên theo yêu cầu thì bỏ qua. Rồi báo cáo lại, chỉ nêu tệp có thật.`;
+  }
+
+  private reviewed = false;
+  /** Một lần gọi riêng đối chiếu yêu cầu gốc với nội dung thật của tệp. Trả lời nhắc sửa, hoặc null (đạt, đã tắt, hoặc người soát hỏng). */
+  private async independentReview(report: string, signal?: AbortSignal): Promise<string | null> {
+    const s = this.s;
+    if (this.reviewed || s.o.getSettings().review === false || this.tokNudged || !s.turnLog.lastEdit || this.task.chars < 40) return null;
+    this.reviewed = true;
+    const files: { path: string; text: string }[] = [];
+    for (const p of (await this.turnFiles()).slice(0, 6)) {
+      try {
+        const bytes = await s.o.env.readBytes(p);
+        if (bytes.length > 5_000_000) continue;
+        if (isOfficeFile(p)) files.push({ path: relPath(s.ctx, p), text: formatSections(await readDocumentSections(bytes, extOf(p)), 0, 40_000) });
+        else if (!bytes.subarray(0, 8000).includes(0)) files.push({ path: relPath(s.ctx, p), text: new TextDecoder().decode(bytes) });
+      } catch {
+        /* tệp không đọc được: bỏ qua */
+      }
+    }
+    if (!files.length) return null;
+    // dữ liệu nguồn: kết quả đọc trong lượt này, trừ lần đọc chính tệp kết quả
+    let from = this.messages.length - 1;
+    while (from > 0 && !s.isTurnStart(this.messages[from])) from--;
+    const made = new Set(files.map((f) => f.path));
+    const calls = new Map(this.messages.slice(from).flatMap((m) => m.tool_calls ?? []).map((c) => [c.id, c.function]));
+    const sources = this.messages.slice(from).flatMap((m) => {
+      const c = m.role === "tool" ? calls.get(m.tool_call_id ?? "") : undefined;
+      if (!c || !REVIEW_SOURCES.has(c.name) || !m.content || m.content.startsWith("Lỗi") || m.content.endsWith(PRUNE_MARK)) return [];
+      let path = "";
+      try {
+        path = String((JSON.parse(c.arguments) as { path?: unknown }).path ?? "");
+      } catch {
+        /* tham số hỏng: vẫn dùng kết quả */
+      }
+      return made.has(path) ? [] : [{ name: `${c.name} ${path}`.trim(), text: m.content }];
+    }).slice(-8);
+    const requests = this.messages.filter((m) => m.role === "user" && s.isTurnStart(m)).map((m) => m.content ?? "").slice(-3);
+    s.emit({ type: "notice", level: "info", text: "Đang soát lại kết quả so với yêu cầu…" });
+    let problems: string[];
+    try {
+      const maxChars = Math.floor(Math.min(48_000, (s.ctxLimit() - 4000) * s.deltaCharsPerToken * 0.7));
+      const r = await s.o.llm.chat(reviewPrompt({ requests, files, sources, report }, maxChars), { maxTokens: 1024 + THINK_AUTO, temperature: 0.1, thinking: true, thinkingBudget: THINK_AUTO, signal, retries: 1 });
+      s.promptTokens += r.usage.prompt_tokens ?? 0;
+      s.completionTokens += r.usage.completion_tokens ?? 0;
+      problems = parseReview(r.content);
+    } catch (e) {
+      if (signal?.aborted || (e instanceof LlmError && e.kind === "abort")) throw new LlmError("Đã dừng.", 0, "abort");
+      return null;
+    }
+    if (!problems.length) return null;
+    s.emit({ type: "notice", level: "info", text: `Soát lại thấy ${problems.length} điểm cần xem, đang xử lý…` });
+    return `[Hệ thống] Một người soát độc lập đã đối chiếu tệp của bạn với yêu cầu và nêu:\n${problems.map((p, i) => `${i + 1}. ${p}`).join("\n")}\nKiểm từng điểm với nguồn và yêu cầu: điểm nào đúng thì sửa ngay trong tệp, điểm nào sai thì bỏ qua. Xong thì báo cáo lại kết quả cuối cho người dùng (ngắn, đầy đủ, không nhắc tới người soát).`;
+  }
+
   private verifyNudge(): string | null {
     const s = this.s;
     const L = s.turnLog;
@@ -1232,6 +1324,8 @@ export class Agent {
       if (!after[after.length - 1].ok) return "[Hệ thống] Lần chạy kiểm tra gần nhất của bạn bị LỖI. Hãy đọc lỗi, tìm nguyên nhân gốc, sửa rồi chạy lại cho đến khi qua; đừng báo là đã xong khi chưa qua.";
       return null;
     }
+    // có người soát đọc tệp thật rồi thì không bắt agent tự đọc lại nữa (đỡ một bước, và tự đọc lại hầu như luôn tự cho là đúng)
+    if (s.o.getSettings().review !== false && this.task.chars >= 40) return null;
     if (!L.reads.some((r) => r > L.lastEdit)) {
       return s.profile === "work"
         ? "[Hệ thống] Bạn vừa tạo hoặc sửa tài liệu nhưng chưa ĐỌC LẠI để kiểm tra. Hãy read_document lại tệp vừa tạo, đối chiếu số liệu, công thức, tên riêng và thể thức với nguồn, sửa chỗ sai rồi mới báo cáo."
@@ -1414,6 +1508,7 @@ export class Agent {
     this.firstCall = true;
     this.fixing = this.skipThink = false;
     this.autoThinks = this.failsInRow = 0;
+    this.filesChecked = this.reviewed = false;
     if (this.depth === 0) await s.loadWindow();
     this.nudges = 0;
     this.pageChecks = 0;
@@ -1512,6 +1607,12 @@ export class Agent {
             this.nudges++;
             s.emit({ type: "notice", level: "info", text: "Đang tự kiểm tra lại kết quả trước khi báo cáo…" });
             this.messages.push({ role: "user", content: nudge });
+            continue;
+          }
+          const fix = this.depth === 0 && !signal?.aborted ? (await this.missingFiles(userText, resp.content)) ?? (await this.independentReview(resp.content, signal)) : null;
+          if (fix) {
+            this.fixing = true;
+            this.messages.push({ role: "user", content: fix });
             continue;
           }
           return final;
