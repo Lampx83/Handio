@@ -23,7 +23,7 @@ export type FieldSpec =
 
 export const DIAG_TOOLS: string[] = [
   "read_file", "list_dir", "glob", "grep", "edit_file", "write_file", "todo_write", "bash", "bash_output", "kill_process", "run_javascript",
-  "check_package", "web_fetch", "read_image", "web_search", "fetch_page", "xlsx_pivot", "merge_check", "merge_documents", "scan_pii", "redact_pii", "read_document", "find_in_documents", "create_docx", "docx_replace", "create_xlsx", "xlsx_edit", "create_pptx",
+  "check_package", "web_fetch", "read_image", "web_search", "fetch_page", "xlsx_pivot", "table_stats", "merge_check", "merge_documents", "scan_pii", "redact_pii", "read_document", "find_in_documents", "create_docx", "docx_replace", "create_xlsx", "xlsx_edit", "create_pptx",
   "convert_to_pdf", "pptx_edit", "docx_edit", "ask_user",
   "copy_file", "move_file", "delete_file", "make_dir", "zip_files", "unzip_file", "file_info",
   "pdf_info", "pdf_text", "pdf_split", "pdf_merge", "pdf_rotate", "images_to_pdf", "create_pdf",

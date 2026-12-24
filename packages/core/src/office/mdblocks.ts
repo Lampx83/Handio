@@ -11,6 +11,8 @@ export type Align = "left" | "center" | "right" | "justify";
 export interface ListItem {
   level: number;
   ordered: boolean;
+  /** Số người viết ghi ("3." → 3). */
+  n?: number;
   runs: Run[];
 }
 export type Block =
@@ -50,7 +52,8 @@ export function parseInline(src: string): Run[] {
 }
 
 const isSep = (l: string) => l.includes("-") && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(l) && (l.includes("|") || /^\s*:?-{3,}:?\s*$/.test(l));
-const splitCells = (l: string) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+/** Các ô của một dòng bảng Markdown; `\|` là dấu | nằm trong chữ. */
+export const splitCells = (l: string): string[] => l.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
 
 export function parseBlocks(md: string): Block[] {
   const lines = md.replace(/\r\n?/g, "\n").split("\n");
@@ -115,10 +118,18 @@ export function parseBlocks(md: string): Block[] {
         const m = /^(\s*)([-*+•]|\d+[.)])\s+(.*)$/.exec(lines[i]);
         if (m) {
           const indent = m[1].replace(/\t/g, "    ").length;
-          items.push({ level: Math.min(Math.floor(indent / 2), 3), ordered: /\d/.test(m[2]), runs: parseInline(m[3]) });
+          items.push({ level: Math.min(Math.floor(indent / 2), 3), ordered: /\d/.test(m[2]), ...(/\d/.test(m[2]) ? { n: parseInt(m[2], 10) } : {}), runs: parseInline(m[3]) });
           i++;
         } else if (/^\s{2,}\S/.test(lines[i]) && items.length && !/^\s*(```|#)/.test(lines[i])) {
           items[items.length - 1].runs.push(...parseInline(" " + lines[i++].trim()));
+        } else if (!lines[i].trim()) {
+          // "1. a", dòng trống, "2. b" (hoặc "1." mãi) vẫn là một danh sách đánh số
+          let k = i;
+          while (k < lines.length && !lines[k].trim()) k++;
+          const nx = Number(/^(\d+)[.)]\s/.exec(lines[k] ?? "")?.[1]);
+          const lastN = items.filter((it) => it.ordered && it.level === 0).pop()?.n;
+          if (!lastN || !(nx === lastN + 1 || (nx === 1 && lastN === 1))) break;
+          i = k;
         } else break;
       }
       out.push({ t: "list", items });
@@ -130,6 +141,33 @@ export function parseBlocks(md: string): Block[] {
     out.push({ t: "para", runs: parseInline(para.join(" ")), ...(para.length > 1 ? { lines: para } : {}) });
   }
   return out;
+}
+
+/**
+ * Danh sách đánh số nào nối tiếp danh sách trước ("1. …", đoạn văn hay bảng xen giữa, rồi "2. …") thì dùng chung bộ đếm, để Word không đánh lại từ 1.
+ * `make(start)` tạo bộ đếm mới bắt đầu từ `start`.
+ */
+export function numberingChain(make: (start: number) => string): (items: ListItem[]) => string {
+  let ref = "";
+  let last = 0;
+  return (items) => {
+    const top = Math.min(...items.filter((it) => it.ordered).map((it) => it.level));
+    const mine = items.filter((it) => it.ordered && it.level === top);
+    const first = mine[0]?.n ?? 1;
+    if (!ref || first !== last + 1 || first === 1) ref = make(first);
+    last = first + mine.length - 1;
+    return ref;
+  };
+}
+
+/** Số đo của một văn bản (Markdown), đếm bằng máy vì mô hình đếm sai. Từ = cụm có chữ hoặc số; số thứ tự tự động của danh sách không tính (như Word). */
+export function measure(md: string): { words: number; headings: number; numbered: number; bullets: number; tables: number; rows: number } {
+  const lines = md.split("\n").map((l) => l.replace(/^¶\d+ ?/, ""));
+  const n = (re: RegExp) => lines.filter((l) => re.test(l)).length;
+  const sep = /^\s*\|[\s|:-]+\|\s*$/;
+  const tables = n(sep);
+  const words = lines.filter((l) => !sep.test(l)).map((l) => l.replace(/^\s*\d+[.)]\s+/, "")).join("\n").replace(/<\/?(?:center|right|left|justify)>/g, " ").replace(/[|#*_`]/g, " ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  return { words, headings: n(/^#{1,6}\s/), numbered: n(/^\d+[.)]\s/), bullets: n(/^\s*[-*•]\s/), tables, rows: n(/^\s*\|.*\|\s*$/) - 2 * tables };
 }
 
 export const runsText = (runs: Run[]): string => runs.map((r) => r.text).join("");

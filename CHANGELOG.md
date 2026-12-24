@@ -6,7 +6,24 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 ## [Chưa phát hành]
 
 ### Thêm
+- **Agent tự suy luận khi việc khó**: trước khi tạo, sửa hay tra cứu một việc thật sự, hoặc khi đang kẹt vì lỗi, agent nghĩ trước rồi mới làm. Câu ngắn vẫn trả lời ngay. Đổi bằng `/effort auto`, `/effort high` (luôn nghĩ kỹ), `/effort low` (tắt).
+- **Soát lại độc lập trước khi báo xong**: kết quả được đối chiếu với yêu cầu gốc bằng một lượt riêng; thiếu mục, sai số, sót ràng buộc thì agent sửa rồi mới báo.
+- **Tab Work: tính trên bảng bằng công cụ**: tổng, trung bình, đếm, nhỏ nhất, lớn nhất theo nhóm và điều kiện từ tệp CSV hoặc Excel, không còn cộng nhẩm.
+- **Tìm được bên trong Word, Excel, PowerPoint, PDF** bằng cùng công cụ tìm kiếm, gom một lần mọi đoạn cần tìm của tài liệu dài.
 - **Trang trí ngày lễ (bản web)**: dịp Noel, Tết, 8/3, 2/9, Trung thu và 20/11, màn hình bắt đầu có trang trí và một thiệp chúc. Noel này màn hình bắt đầu khoác áo đỏ, có chút tuyết ở thanh trên; chữ N ngồi xe trượt, bấm vào để mở thiệp. Trang giới thiệu cũng khoác áo đỏ tới hết 1/1. Vào cuộc trò chuyện là tự ẩn; không thích thì bấm **Tắt trang trí** trên thiệp.
+
+### Thay đổi
+- **Cửa sổ ngữ cảnh theo máy chủ**: máy chủ cho dài hơn thì agent nhớ được nhiều hơn trong một cuộc trò chuyện, không cần chỉnh Cài đặt.
+
+### Sửa
+- **Tài liệu dài không còn bị đọc thiếu**: agent biết còn phần chưa đọc và đọc tiếp, thay vì tưởng đã đọc hết.
+- **Sửa bảng Word đúng ô**: bảng có nhiều ô trống giống nhau trước đây có thể bị điền nhầm ô đầu tiên; thêm hàng không còn ra hàng trống; dấu `##`, `**` không lọt vào văn bản.
+- **Mục đánh số trong Word chạy tiếp 1, 2, 3** khi giữa các mục có đoạn văn hay bảng, trước đây mục nào cũng thành “1.”.
+- **Bài trình chiếu đúng số slide và đúng tiêu đề bạn nêu**: không còn bị chen trang “Cảm ơn” rồi gộp hai mục vào một slide.
+- **Cộng số trong văn bản dài bằng máy**: hỏi tổng kinh phí theo đơn vị trong một quy chế mấy chục điều, kết quả không còn do AI cộng nhẩm.
+- **Đếm từ bằng máy**: yêu cầu “khoảng 200 từ”, “đúng 3 mục” được kiểm bằng số đo thật.
+- **Báo đúng tệp đã tạo**: agent không còn báo "đã tạo" một tệp không có thật, và không lưu nhầm vào thư mục con lồng nhau.
+- Mở nhầm Word, Excel, PowerPoint, PDF bằng công cụ đọc văn bản thì nay đọc luôn, không báo lỗi.
 
 ## [0.9.0] - 2026-12-23
 

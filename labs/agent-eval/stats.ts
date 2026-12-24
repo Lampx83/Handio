@@ -139,6 +139,11 @@ export function formatReport(s: RunSummary): string {
   return out.join("\n").trimEnd() + "\n";
 }
 
+/** Gộp nhiều lần chạy từng phần (mỗi phần vài bài) thành một. */
+export function mergeRuns(parts: RunSummary[]): RunSummary {
+  return { ...parts[0], stamp: parts.map((p) => p.stamp).sort()[0], dirty: parts.some((p) => p.dirty), tasks: parts.flatMap((p) => p.tasks).sort((a, b) => a.id.localeCompare(b.id)) };
+}
+
 export interface CompareRow {
   id: string;
   group: Group;

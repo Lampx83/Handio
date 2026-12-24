@@ -97,7 +97,7 @@ export function openSettings(ctl: AgentController, st: UiState, account: Account
       row("Địa chỉ API", base),
       row("Mô hình", modelSel, modelTxt),
       row("Key", key),
-      row("Suy nghĩ sâu", h("label", { class: "chk" }, think, "Chậm hơn")),
+      row("Suy nghĩ sâu", h("label", { class: "chk", title: "Tắt: chỉ tự suy nghĩ khi việc khó hoặc khi bị kẹt" }, think, "Luôn bật (chậm hơn)")),
       h("details", { class: "set-adv" }, h("summary", {}, "Nâng cao"),
         row("Nhiệt độ", temp), row("Token đầu ra tối đa", maxOut), row("Số bước tối đa", steps), row("Cửa sổ ngữ cảnh", ctxTok)),
       h("div", { class: "set-actions" }, res,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { toProbeSteps } from "../../code-bench/shared.mjs";
-import { compareRuns, formatComparison, formatReport, median, overview, taskStats, type Attempt, type RunSummary, type TaskResult } from "../stats";
+import { compareRuns, formatComparison, formatReport, median, mergeRuns, overview, taskStats, type Attempt, type RunSummary, type TaskResult } from "../stats";
 
 const att = (pass: boolean, steps = 5, extra: Partial<Attempt["metrics"]> = {}): Attempt => ({
   n: 1,
@@ -82,5 +82,14 @@ describe("bước của check_page sang trình duyệt ẩn", () => {
   it("chữ cần thấy có ngoặc kép không làm hỏng biểu thức", () => {
     const [st] = toProbeSteps([{ action: "expect_text", text: 'Nút "Lưu"' }]);
     expect(st.eval).toBe('document.body.innerText.includes("Nút \\"Lưu\\"")');
+  });
+});
+
+describe("gộp kết quả từng phần", () => {
+  it("ghép bài của nhiều container thành một lượt, theo thứ tự bài", () => {
+    const part = (id: string, stamp: string, dirty = false): RunSummary => ({ stamp, sha: "abc", dirty, model: "m", k: 1, tasks: [{ id, title: id, group: "capability", profile: "code", attempts: [] }] });
+    const m = mergeRuns([part("02-b", "2026-01-02"), part("01-a", "2026-01-01", true)]);
+    expect(m.tasks.map((t) => t.id)).toEqual(["01-a", "02-b"]);
+    expect(m).toMatchObject({ stamp: "2026-01-01", sha: "abc", dirty: true, k: 1 });
   });
 });

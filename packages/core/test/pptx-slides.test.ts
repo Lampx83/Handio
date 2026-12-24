@@ -54,16 +54,16 @@ describe("lỗi 3: nhiều `##` không có `---`", () => {
 });
 
 describe("lỗi 1: slide_count", () => {
-  it("đạt đúng số slide (gồm bìa và cảm ơn), không mục lục, một cảnh báo ngắn", async () => {
+  it("đạt đúng số slide; viết đủ hoặc thừa thì không chen trang cảm ơn, không mục lục, một cảnh báo ngắn", async () => {
     const r = await createPptx({ content: manySections(10), slideCount: 10 });
     expect(r.slides).toBe(10);
     const t = await titlesOf(r.bytes);
     expect(t).toHaveLength(10);
     expect(t[0]).toBe("Chủ đề");
-    expect(t[9]).toMatch(/Cảm ơn/);
+    expect(t[9]).toBe("Mục 10");
     expect(t.join("|")).not.toMatch(/Nội dung chính/);
     expect(r.warnings.length).toBeLessThanOrEqual(1);
-    expect(r.warnings.join("").length).toBeLessThan(160);
+    expect(r.warnings.join("").length).toBeLessThan(240);
   });
   it("không tách slide danh sách dài khi có slide_count", async () => {
     const long = "# Bài\nPhụ đề\n\n## Dài\n" + Array.from({ length: 9 }, (_, i) => `- ý số ${i + 1}`).join("\n") + "\n\n## Ngắn\n- a\n- b";
@@ -85,9 +85,9 @@ describe("lỗi 1: slide_count", () => {
     expect(r.warnings.join(" ")).toMatch(/thiếu|chỉ có/i);
   });
   it("gộp slide: tiêu đề gộp không lặp số thứ tự", async () => {
-    const r = await createPptx({ content: "# Bài\nPhụ đề\n\n## 1. Một\n- a\n\n## 2. Hai\n- b\n\n## 3. Ba\n- c", slideCount: 4 });
+    const r = await createPptx({ content: "# Bài\nPhụ đề\n\n## 1. Một\n- a\n\n## 2. Hai\n- b\n\n## 3. Ba\n- c", slideCount: 3 });
     const t = await titlesOf(r.bytes);
-    expect(t).toHaveLength(4);
+    expect(t).toHaveLength(3);
     expect(t.join("|")).toMatch(/\d\. [^|&]+ & [^\d|]/);
   });
   it("công cụ create_pptx nhận slide_count", async () => {

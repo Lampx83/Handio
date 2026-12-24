@@ -3,6 +3,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { REVIEW_SYSTEM } from "../../../packages/core/src";
 import { runAgent } from "../../code-bench/harness";
 import { runAttempt, type RunAgentFn } from "../runner";
 import { TASKS } from "../tasks";
@@ -21,7 +22,10 @@ beforeAll(async () => {
     let raw = "";
     req.on("data", (d) => (raw += d));
     req.on("end", async () => {
-      const r = script(JSON.parse(raw || "{}"), n++);
+      if (req.method === "GET") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "gia" }] })); // hỏi cửa sổ ngữ cảnh
+      const body = JSON.parse(raw || "{}");
+      // người soát độc lập gọi riêng: không tính vào kịch bản của agent
+      const r = body.messages?.[0]?.content === REVIEW_SYSTEM ? { text: '{"problems":[]}' } as Reply : script(body, n++);
       if (r.delayMs) await new Promise((d) => setTimeout(d, r.delayMs));
       res.writeHead(200, { "content-type": "text/event-stream" });
       const chunk = (delta: object, finish: string | null = null) => res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);

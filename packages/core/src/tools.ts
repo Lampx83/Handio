@@ -1,4 +1,5 @@
 import { installPitfall, pythonMissingHint, timeoutMissingHint, toolNameAsCommand } from "./pitfalls";
+import { GroupSum } from "./grep-sum";
 import { isLongRunning } from "./processes";
 import { diffLines, type DiffLine } from "./diff";
 import type { DirEntry, Env } from "./env";
@@ -60,9 +61,13 @@ export interface ToolContext {
   undoStack: UndoEntry[];
   /** Số thứ tự lượt hỏi hiện tại (gắn vào mỗi thay đổi). */
   turn?: number;
+  /** Yêu cầu của người dùng trong lượt này: công cụ đối chiếu với tiêu đề, số lượng người dùng nêu rõ. */
+  request?: string;
   todos: Todo[];
   onTodos?: (t: Todo[]) => void;
   signal?: AbortSignal;
+  /** Độ dài tối đa của kết quả gửi cho mô hình. Công cụ đọc tự dừng trước mức này để dòng "đọc tiếp bằng offset" không bị cắt mất. */
+  maxOut?: number;
   /** Quản lý lệnh chạy nền của phiên (nếu nơi chạy hỗ trợ). */
   procs?: ProcessManager;
 }
@@ -106,6 +111,23 @@ async function pastedAlias(ctx: ToolContext, raw: string, abs: string): Promise<
   return (await ctx.env.stat(cand)) ? cand : null;
 }
 
+/**
+ * Mô hình chép phần đuôi của "Working directory" vào đường dẫn tương đối ("Tài liệu/Đề án/a.docx" khi dự án chính là …/Tài liệu/Đề án): tệp sẽ rơi vào
+ * thư mục con lồng nhau mà người dùng không thấy. Bỏ phần lặp khi nó dài từ 2 cấp và dự án không có thư mục tên đó. Lặp 1 cấp thì để nguyên: "ws/index.html"
+ * trong dự án ws có thể là thư mục con thật sắp tạo, bỏ đi sẽ ghi đè index.html ở gốc.
+ */
+async function repeatedRoot(ctx: ToolContext, raw: string): Promise<string | null> {
+  const same = (x: string) => x.normalize("NFC").toLowerCase();
+  const rs = normalize(ctx.root).split("/").filter(Boolean);
+  const as = normalize(raw).split("/").filter(Boolean);
+  for (let k = Math.min(rs.length, as.length); k >= 2; k--) {
+    if (!rs.slice(-k).every((seg, i) => same(seg) === same(as[i]))) continue;
+    if (await ctx.env.stat(join(ctx.root, as[0]))) return null;
+    return join(ctx.root, ...as.slice(k));
+  }
+  return null;
+}
+
 /** Resolve đường dẫn, theo symlink, và bắt buộc nằm trong thư mục dự án (hoặc thư mục được thêm). */
 export async function resolveSafe(ctx: ToolContext, p: unknown): Promise<string> {
   if (typeof p !== "string" || !p.trim()) throw new ToolError("Thiếu đường dẫn.", "bad_args");
@@ -119,6 +141,7 @@ export async function resolveSafe(ctx: ToolContext, p: unknown): Promise<string>
     const as = normalize(abs).split("/").filter(Boolean);
     if (rs.length && as.length >= rs.length && rs.every((seg, i) => squash(seg) === squash(as[i]))) abs = join(ctx.root, ...as.slice(rs.length));
   }
+  if (!isAbsolute(raw)) abs = (await repeatedRoot(ctx, raw)) ?? abs;
   let cur = abs;
   const rest: string[] = [];
   let real = abs;
@@ -221,9 +244,36 @@ export async function similarPaths(ctx: ToolContext, abs: string): Promise<strin
   }
 }
 
+/** Bộ đọc Word/Excel/PowerPoint/PDF do office/tools.ts đăng ký (tools.ts không import ngược lại office). Khoá theo môi trường. */
+interface OfficeReader {
+  read: (ctx: ToolContext, a: any) => Promise<string>;
+  /** Từng phần kèm vị trí ("đoạn 3", "KP!A2:C2", "slide 4") để grep. */
+  units: (bytes: Uint8Array, path: string) => Promise<{ loc: string; text: string }[]>;
+}
+const officeReaders = new WeakMap<object, OfficeReader>();
+export const registerOfficeReader = (env: object, r: OfficeReader): void => void officeReaders.set(env, r);
+const OFFICE_RE = /\.(docx|xlsx|xlsm|pptx|pdf)$/i;
+/** Dòng dài: hiện đoạn quanh chỗ khớp, không phải 200 ký tự đầu (chỗ khớp có thể nằm cuối đoạn văn). */
+const around = (line: string, at: number, len: number, rx: RegExp): string => {
+  const t = line.trim();
+  if (t.length <= 200) return t;
+  // cùng đoạn còn chỗ khớp nữa: mở cửa sổ tới chỗ khớp cuối (tối đa 600 ký tự), xa hơn thì báo còn bao nhiêu
+  let more = 0;
+  const g = new RegExp(rx.source, rx.flags.replace("g", "") + "g");
+  g.lastIndex = at + Math.max(1, len);
+  for (let m = g.exec(line), n = 0; m && n < 50; m = g.exec(line), n++) {
+    if (m.index + m[0].length - at <= 600) len = Math.max(len, m.index + m[0].length - at);
+    else more++;
+    if (!m[0]) g.lastIndex++;
+  }
+  const from = Math.max(0, at - 50);
+  const to = Math.min(line.length, from + 700, Math.max(from + 160, at + len + 50));
+  return (from > 0 ? "…" : "") + line.slice(from, to).trim() + (to < line.length ? "…" : "") + (more ? ` (đoạn này còn ${more} chỗ khớp nữa)` : "");
+};
+
 export async function readText(ctx: ToolContext, p: string): Promise<string> {
   const data = await ctx.env.readBytes(p);
-  if (data.subarray(0, 8000).includes(0)) throw new ToolError(`${basename(p)} là file nhị phân, không đọc được dạng văn bản.${/\.(docx?|xlsx?|pptx?|pdf)$/i.test(p) ? " Với Word/Excel/PowerPoint/PDF hãy dùng read_document." : ""}`, "binary");
+  if (data.subarray(0, 8000).includes(0)) throw new ToolError(`${basename(p)} là file nhị phân, không đọc được dạng văn bản.${/\.(docx?|xlsx?|pptx?|pdf)$/i.test(p) ? " Với Word/Excel/PowerPoint/PDF: đọc bằng read_document; sửa bằng docx_edit hoặc docx_replace (Word), xlsx_edit (Excel), pptx_edit (PowerPoint)." : ""}`, "binary");
   return dec.decode(data);
 }
 
@@ -445,6 +495,9 @@ export function builtinTools(env: Env): Tool[] {
         const st = await ctx.env.stat(p);
         if (!st) throw new ToolError(`Không có file ${a.path}.${await similarPaths(ctx, p)}`, "not_found");
         if (st.isDir) throw new ToolError(`${a.path} là thư mục; dùng list_dir.`, "wrong_type");
+        // mô hình hay gọi nhầm read_file cho tệp văn phòng: đọc luôn thay vì bắt gọi lại bằng read_document (offset ở đây là số dòng nên bỏ qua)
+        const office = OFFICE_RE.test(p) ? officeReaders.get(ctx.env) : undefined;
+        if (office) return (await office.read(ctx, { path: a.path, line: a.offset })).replace(/đọc tiếp bằng offset=(\d+)\)/, "đọc tiếp bằng read_document với offset=$1)").replace(/đọc tiếp bằng range/g, "đọc tiếp bằng read_document với range");
         const text = await readText(ctx, p);
         ctx.readFiles.set(p, st.mtimeMs);
         const lines = text.split("\n");
@@ -452,8 +505,16 @@ export function builtinTools(env: Env): Tool[] {
         if (!lines.length) return "(file rỗng)";
         const offset = Math.max(1, Math.floor(Number(a.offset) || 1));
         const limit = Math.max(1, Math.min(Math.floor(Number(a.limit) || MAX_READ_LINES), MAX_READ_LINES));
-        const chunk = lines.slice(offset - 1, offset - 1 + limit);
-        let body = chunk.map((l, i) => `${String(offset + i).padStart(6)}\t${l.length <= MAX_LINE_CHARS ? l : l.slice(0, MAX_LINE_CHARS) + "…"}`).join("\n");
+        const room = (ctx.maxOut ?? Infinity) - 200;
+        const chunk: string[] = [];
+        for (let i = 0, size = 0; i < limit && offset - 1 + i < lines.length; i++) {
+          const l = lines[offset - 1 + i];
+          const row = `${String(offset + i).padStart(6)}\t${l.length <= MAX_LINE_CHARS ? l : l.slice(0, MAX_LINE_CHARS) + "…"}`;
+          size += row.length + 1;
+          if (chunk.length && size > room) break;
+          chunk.push(row);
+        }
+        let body = chunk.join("\n");
         const end = offset - 1 + chunk.length;
         if (end < lines.length) body += `\n… (còn ${lines.length - end} dòng; đọc tiếp bằng offset=${end + 1})`;
         return body;
@@ -497,8 +558,8 @@ export function builtinTools(env: Env): Tool[] {
     },
     {
       name: "grep", kind: "read", readonly: true, pathArg: "path",
-      description: "Search file contents with a regex; returns file:line:text.",
-      parameters: { type: "object", properties: { pattern: S, path: S, glob: { type: "string", description: "filter by file name, e.g. '*.py'" }, ignore_case: { type: "boolean" } }, required: ["pattern"] },
+      description: "Search file contents with a regex; returns file:line:text. Also searches inside Word, Excel, PowerPoint and PDF files (location = paragraph, cell or slide): the fastest way to collect every matching passage of a long document. To add up or count values scattered in text, put ( ) around the name and the number, e.g. 'giao cho (.+?) chủ trì với kinh phí (\\d+)': the exact total per name over ALL matches is computed for you.",
+      parameters: { type: "object", properties: { pattern: S, path: S, glob: { type: "string", description: "filter by file name, e.g. '*.py'" }, ignore_case: { type: "boolean" }, offset: { type: "integer", description: "skip the first N matches (continue a cut list)" } }, required: ["pattern"] },
       summarize: (a) => `${a.pattern ?? ""}${a.path && a.path !== "." ? " in " + a.path : ""}`,
       async run(ctx, a) {
         let rx: RegExp;
@@ -512,8 +573,37 @@ export function builtinTools(env: Env): Tool[] {
         if (!st) throw new ToolError(`Không có ${a.path}.${await similarPaths(ctx, base)}`, "not_found");
         const files: AsyncIterable<string> = st.isFile ? (async function* () { yield base; })() : walk(ctx, base);
         const out: string[] = [];
+        const max = st.isFile ? 200 : 100;
+        const from = Math.max(0, Math.floor(Number(a.offset) || 0));
+        let skip = from;
+        let size = 0;
+        const office = officeReaders.get(ctx.env);
         let scanned = 0;
+        let officeLeft = 60;
+        let binary = false;
+        const sum = new GroupSum(rx);
+        let digits = 0; // chỗ khớp có số: gợi ý cách để máy cộng
+        let cut = false;
+        const missed: string[] = []; // tệp văn phòng chưa tìm được: phải nói ra, không trả lời là "không có"
+        const hit = (f: string, loc: string | number, line: string): boolean => {
+          const m = rx.exec(line);
+          if (!m) return false;
+          sum.add(line);
+          if (cut || skip-- > 0) return false;
+          if (/\d/.test(m[0])) digits++;
+          const row = `${relPath(ctx, f)}:${loc}:${around(line, m.index, m[0].length, rx)}`;
+          if (out.length >= max || (out.length && size + row.length > (ctx.maxOut ?? Infinity) - (sum.on ? 2500 : 400))) {
+            cut = true;
+            return !sum.on; // có ngoặc thì vẫn đi hết để tổng đúng, chỉ thôi in thêm dòng
+          }
+          size += row.length + 1;
+          out.push(row);
+          return false;
+        };
+        const tip = () => sum.text() || (digits >= 8 && !sum.on ? "\n💡 Cần cộng hoặc đếm theo tên thì gọi lại với ngoặc ( ) quanh tên và quanh số trong pattern: máy tính tổng chính xác cho từng tên." : "");
+        const full = () => out.join("\n") + `\n… (mới hiện ${out.length} kết quả, CÒN NỮA: gọi lại với offset=${from + out.length} để xem tiếp, hoặc thu hẹp tìm kiếm)` + tip();
         for await (const f of files) {
+          if (ctx.signal?.aborted) break;
           if (a.glob && !matchGlob(a.glob, relPath(ctx, f))) continue;
           if (++scanned > 5000) break;
           let data: Uint8Array;
@@ -522,15 +612,27 @@ export function builtinTools(env: Env): Tool[] {
           } catch {
             continue;
           }
-          if (data.length > 1_000_000 || data.subarray(0, 8000).includes(0)) continue;
-          const lines = dec.decode(data).split("\n");
-          for (let i = 0; i < lines.length; i++)
-            if (rx.test(lines[i])) {
-              out.push(`${relPath(ctx, f)}:${i + 1}:${lines[i].trim().slice(0, 200)}`);
-              if (out.length >= 100) return out.join("\n") + "\n… (dừng ở 100 kết quả, hãy thu hẹp tìm kiếm)";
+          if (office && OFFICE_RE.test(f)) {
+            if (basename(f).startsWith("~$")) continue; // tệp khoá tạm của Office
+            const units = data.length > 25_000_000 || officeLeft-- <= 0 ? null : await office.units(data, f).catch(() => null);
+            if (!units) {
+              missed.push(relPath(ctx, f));
+              continue;
             }
+            for (const u of units) for (const line of u.text.split("\n")) if (hit(f, u.loc, line.normalize("NFC"))) return full();
+            continue;
+          }
+          if (data.length > 1_000_000 || data.subarray(0, 8000).includes(0)) {
+            binary = true;
+            continue;
+          }
+          const lines = dec.decode(data).split("\n");
+          for (let i = 0; i < lines.length; i++) if (hit(f, i + 1, lines[i])) return full();
         }
-        return out.length ? out.join("\n") : "(không có kết quả)";
+        if (!out.length && binary && st.isFile) throw new ToolError(`${a.path} là tệp nhị phân hoặc quá lớn nên grep không tìm bên trong được.`, "binary");
+        const note = missed.length ? `\n⚠ Còn chưa tìm được trong ${missed.length} tệp (quá lớn, hỏng, có mật khẩu, hoặc quá 60 tệp một lần): ${missed.slice(0, 8).join(", ")}${missed.length > 8 ? "…" : ""}. Tìm riêng bằng path nếu cần.` : "";
+        if (cut) return full() + note;
+        return (out.length ? out.join("\n") + tip() : "(không có kết quả)") + note;
       },
     },
     {

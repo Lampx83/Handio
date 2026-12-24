@@ -23,7 +23,7 @@ export interface AgentRun {
   trace: string[];
 }
 
-export async function runAgent(o: { dir: string; prompt: string; baseUrl: string; model: string; key?: string; keyHeader?: string; maxSteps?: number; timeoutMs: number; /** Đăng nhập tên + mật khẩu: tiêu đề Cookie (gửi tới đúng máy chủ mô hình) */ authHeaders?: (() => Promise<Record<string, string> | null>) | null; /** Trình duyệt ẩn cho check_page (như bản Desktop). Không có = agent không có check_page (như bản web). */ checkPage?: (url: string, o: { waitMs: number; steps?: PageStep[]; root: string }) => Promise<PageReport>; /** Tab chạy thử (mặc định code). Như bản Desktop: chỉ tab Code có bash và check_page. */ profile?: Profile; /** Gọi sau khi lượt kết thúc, TRƯỚC khi dừng các tiến trình nền: để chấm máy chủ agent đã bật. */ beforeDispose?: (run: AgentRun) => Promise<void> }): Promise<AgentRun> {
+export async function runAgent(o: { dir: string; prompt: string; baseUrl: string; model: string; key?: string; keyHeader?: string; maxSteps?: number; timeoutMs: number; /** Đăng nhập tên + mật khẩu: tiêu đề Cookie (gửi tới đúng máy chủ mô hình) */ authHeaders?: (() => Promise<Record<string, string> | null>) | null; /** Trình duyệt ẩn cho check_page (như bản Desktop). Không có = agent không có check_page (như bản web). */ checkPage?: (url: string, o: { waitMs: number; steps?: PageStep[]; root: string }) => Promise<PageReport>; /** Tab chạy thử (mặc định code). Như bản Desktop: chỉ tab Code có bash và check_page. */ profile?: Profile; /** Gọi sau khi lượt kết thúc, TRƯỚC khi dừng các tiến trình nền: để chấm máy chủ agent đã bật. */ beforeDispose?: (run: AgentRun) => Promise<void>; /** Cài đặt ghi đè (thử biến thể) */ settings?: Partial<Settings> }): Promise<AgentRun> {
   const profile = o.profile ?? "code";
   const env = new NodeEnv(o.dir, { allowExec: profile === "code", sandbox: process.platform === "darwin" ? { network: true } : false });
   if (o.checkPage && profile === "code") {
@@ -32,7 +32,7 @@ export async function runAgent(o: { dir: string; prompt: string; baseUrl: string
   }
   let saved: Partial<Settings> = {
     baseUrl: o.baseUrl, model: o.model, key: o.key, mode: "auto", allowInsecureHttp: o.baseUrl.startsWith("http://"),
-    ...(o.keyHeader ? { keyHeader: o.keyHeader } : {}), ...(o.maxSteps ? { maxSteps: o.maxSteps } : {}),
+    ...(o.keyHeader ? { keyHeader: o.keyHeader } : {}), ...(o.maxSteps ? { maxSteps: o.maxSteps } : {}), ...o.settings,
   };
   const c = await LocalController.create({
     env, profile, realFs: true,
@@ -52,7 +52,7 @@ export async function runAgent(o: { dir: string; prompt: string; baseUrl: string
     } else if (e.type === "tool_start" && e.depth === 0) {
       run.steps++;
       run.tools[e.name] = (run.tools[e.name] ?? 0) + 1;
-      run.trace.push(`→ ${e.name}: ${e.summary.slice(0, 140)}`);
+      run.trace.push(`→ ${e.name}: ${e.summary.slice(0, 140)}`, `    ${JSON.stringify(e.args ?? {}).slice(0, 500)}`);
     } else if (e.type === "tool_result" && e.depth === 0) {
       if (!e.ok) {
         run.toolErrors++;

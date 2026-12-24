@@ -66,11 +66,17 @@ export interface ChatOptions {
   maxTokens?: number;
   temperature?: number;
   thinking?: boolean;
+  /** Trần token suy luận (vLLM `thinking_token_budget`); máy chủ không hỗ trợ thì tự bỏ. */
+  thinkingBudget?: number;
+  /** Ép câu trả lời theo khuôn JSON (response_format json_schema); máy chủ không hỗ trợ thì tự bỏ. */
+  jsonSchema?: Record<string, unknown>;
   onContent?: (t: string) => void;
   onReasoning?: (t: string) => void;
   onFirst?: () => void;
   notify?: (msg: string) => void;
   retries?: number;
+  /** Số lần chờ khi máy chủ quá tải (502–504); mặc định retries + 4. */
+  serverRetries?: number;
 }
 
 export type LlmErrorKind = "context" | "auth" | "rate" | "server" | "network" | "abort" | "insecure" | "quota" | "";
@@ -216,6 +222,11 @@ export function quotaFromHeaders(h: Headers): QuotaInfo | null {
 export class LlmClient {
   /** Được gọi mỗi khi biết hạn mức mới (từ tiêu đề phản hồi hoặc GET /quota). */
   onQuota?: (q: QuotaInfo) => void;
+  /** Máy chủ (địa chỉ) đã từ chối `thinking_token_budget`. */
+  private noThinkBudget = new Set<string>();
+  private noJsonSchema = new Set<string>();
+  private windows = new Map<string, number>();
+  private windowRetry = new Map<string, number>();
   constructor(private getConfig: () => LlmConfig, private fetchImpl: typeof fetch = (...a) => fetch(...a)) {}
 
   private async headers(accept = "text/event-stream"): Promise<Record<string, string>> {
@@ -273,6 +284,32 @@ export class LlmClient {
     return ids;
   }
 
+  /** Cửa sổ ngữ cảnh thật của mô hình đang dùng (vLLM báo `max_model_len` trong /models). 0 = không biết. Nhớ theo máy chủ + mô hình; không bao giờ ném lỗi. */
+  async contextWindow(signal?: AbortSignal): Promise<number> {
+    const c = this.getConfig();
+    const k = c.baseUrl + "\u0000" + c.model;
+    const known = this.windows.get(k);
+    if (known !== undefined) return known;
+    if (Date.now() < (this.windowRetry.get(k) ?? 0)) return 0; // vừa hỏi không được: khỏi bắt mỗi lượt chờ
+    this.windowRetry.set(k, Date.now() + 5 * 60_000);
+    try {
+      assertSecureEndpoint(c.baseUrl, c.allowInsecure);
+      const r = await this.fetchImpl(c.baseUrl.replace(/\/+$/, "") + "/models", { headers: await this.headers("application/json"), signal, redirect: "error" });
+      if (!r.ok) {
+        if (r.status === 401) this.windowRetry.delete(k); // chưa đăng nhập xong
+        return 0;
+      }
+      const j = (await r.json()) as { data?: { id?: unknown; max_model_len?: unknown }[] };
+      const n = Number((Array.isArray(j.data) ? j.data : []).find((m) => m?.id === c.model)?.max_model_len);
+      const win = Number.isFinite(n) && n >= 4096 ? Math.floor(n) : 0;
+      this.windows.set(k, win);
+      return win;
+    } catch {
+      if (signal?.aborted) this.windowRetry.delete(k);
+      return 0;
+    }
+  }
+
   /** Nhờ mô hình đọc một ảnh (data URL) theo chỉ dẫn: chép chữ (OCR), mô tả biểu đồ, trích bảng… Trả về văn bản. Không dùng công cụ, không suy luận. */
   async vision(imageDataUrl: string, instruction: string, o: { signal?: AbortSignal; maxTokens?: number } = {}): Promise<string> {
     const r = await this.chat([{ role: "user", content: [{ type: "text", text: instruction }, { type: "image_url", image_url: { url: imageDataUrl } }] }], { signal: o.signal, maxTokens: o.maxTokens ?? 4096, temperature: 0, thinking: false, retries: 2 });
@@ -295,7 +332,10 @@ export class LlmClient {
       body.tools = o.tools;
       body.tool_choice = "auto";
     }
-    const payload = JSON.stringify(body);
+    if ((o.thinking ?? c.thinking) && o.thinkingBudget && o.thinkingBudget <= 1024 && this.noThinkBudget.has(c.baseUrl)) body.chat_template_kwargs = { enable_thinking: false };
+    if (body.chat_template_kwargs && (o.thinking ?? c.thinking) && o.thinkingBudget && !this.noThinkBudget.has(c.baseUrl)) body.thinking_token_budget = o.thinkingBudget;
+    if (o.jsonSchema && !this.noJsonSchema.has(c.baseUrl)) body.response_format = { type: "json_schema", json_schema: { name: "ket_qua", schema: o.jsonSchema, strict: true } };
+    let payload = JSON.stringify(body);
     const retries = o.retries ?? 6;
     const notify = o.notify ?? (() => undefined);
     for (let attempt = 1; ; attempt++) {
@@ -314,7 +354,21 @@ export class LlmClient {
       }
       this.noteQuota(resp.headers);
       if (!resp.ok) {
-        const err = friendly(resp.status, await resp.text().catch(() => ""));
+        const text = await resp.text().catch(() => "");
+        if ((resp.status === 400 || resp.status === 422) && "thinking_token_budget" in body && /thinking_token_budget/.test(text)) {
+          this.noThinkBudget.add(c.baseUrl);
+          delete body.thinking_token_budget;
+          if (o.thinkingBudget! <= 1024) body.chat_template_kwargs = { enable_thinking: false }; // tự bật mà không giới hạn được thì thôi, kẻo nghĩ rất lâu
+          payload = JSON.stringify(body);
+          continue;
+        }
+        if ((resp.status === 400 || resp.status === 422) && "response_format" in body && /response_format|json_schema|structured|guided|grammar/i.test(text)) {
+          this.noJsonSchema.add(c.baseUrl);
+          delete body.response_format;
+          payload = JSON.stringify(body);
+          continue;
+        }
+        const err = friendly(resp.status, text);
         if (err.kind === "rate" && attempt <= retries) {
           const ra = parseInt(resp.headers.get("Retry-After") ?? "", 10);
           const wait = Math.min(Number.isFinite(ra) ? ra : 5, 60);
@@ -322,7 +376,7 @@ export class LlmClient {
           await sleep(wait * 1000, o.signal);
           continue;
         }
-        if (err.kind === "server" && attempt <= retries + 4) {
+        if (err.kind === "server" && attempt <= (o.serverRetries ?? retries + 4)) {
           const wait = Math.min(5 * attempt, 30);
           notify(`${err.message} Thử lại sau ${wait}s (lần ${attempt})…`);
           await sleep(wait * 1000, o.signal);

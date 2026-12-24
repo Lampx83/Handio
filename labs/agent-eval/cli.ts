@@ -6,7 +6,7 @@ import path from "node:path";
 import { connectModel, probeCheckPage } from "../code-bench/shared.mjs";
 import { runAgent } from "../code-bench/harness";
 import { missingRequirement, runAttempt, selfCheck, taskResult, type RunAgentFn } from "./runner";
-import { compareRuns, formatComparison, formatReport, taskStats, type RunSummary } from "./stats";
+import { compareRuns, formatComparison, formatReport, mergeRuns, taskStats, type RunSummary } from "./stats";
 import { TASKS, type EvalTask } from "./tasks";
 
 const gitInfo = (root: string) => {
@@ -17,6 +17,7 @@ const gitInfo = (root: string) => {
       return "";
     }
   };
+  if (process.env.HANDIO_EVAL_SHA) return { sha: process.env.HANDIO_EVAL_SHA, dirty: false }; // trong container không có .git
   return { sha: q("git rev-parse --short HEAD") || "?", dirty: !!q("git status --porcelain -- packages apps") };
 };
 
@@ -48,6 +49,21 @@ export async function main(args: string[], root: string): Promise<number> {
     return c.regressionDrops.length ? 1 : 0;
   }
 
+  if (args.includes("--merge")) {
+    // các bài chạy ở nhiều container (server/chay.sh), mỗi bài một thư mục con có summary.json: gộp thành một báo cáo
+    const dir = path.resolve(args[args.indexOf("--merge") + 1] ?? "");
+    const parts = fs.readdirSync(dir).sort().map((d) => path.join(dir, d, "summary.json")).filter((f) => fs.existsSync(f)).map((f): RunSummary => JSON.parse(fs.readFileSync(f, "utf8")));
+    if (!parts.length) {
+      console.error(`Không có kết quả nào trong ${dir}`);
+      return 2;
+    }
+    const merged = mergeRuns(parts);
+    fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify(merged, null, 2));
+    fs.writeFileSync(path.join(dir, "report.md"), formatReport(merged));
+    console.log(formatReport(merged));
+    return 0;
+  }
+
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   // Mặc định NGOÀI kho: `npm install` của agent trong thư mục trống sẽ leo lên sửa package.json gần nhất.
   const outDir = path.resolve(opt("--out", path.join(os.tmpdir(), "handio-agent-eval", stamp)));
@@ -70,7 +86,9 @@ export async function main(args: string[], root: string): Promise<number> {
   const k = Math.max(1, Number(opt("--k", "3")) || 3);
   const timeoutMs = Number(opt("--timeout-min", "15")) * 60_000;
   const conn = await connectModel({ retry: "node labs/agent-eval/run.mjs --only 01 --k 1" });
-  const go: RunAgentFn = (o) => runAgent({ ...o, ...conn, timeoutMs, checkPage: (url, c) => probeCheckPage(url, c, { root, tmpDir: outDir }) });
+  // thử một cài đặt khác mà không sửa mã, vd HANDIO_EVAL_SETTINGS='{"thinking":true}'
+  const evalSettings = process.env.HANDIO_EVAL_SETTINGS ? JSON.parse(process.env.HANDIO_EVAL_SETTINGS) : undefined;
+  const go: RunAgentFn = (o) => runAgent({ ...o, ...conn, timeoutMs, settings: evalSettings, checkPage: (url, c) => probeCheckPage(url, c, { root, tmpDir: outDir }) });
   const summary: RunSummary = { stamp, ...gitInfo(root), model: conn.model, k, tasks: [] };
   const save = () => {
     fs.writeFileSync(path.join(outDir, "summary.json"), JSON.stringify(summary, null, 2));

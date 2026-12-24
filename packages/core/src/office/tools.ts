@@ -1,9 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Env } from "../env";
 import { dirname, join } from "../path";
-import { checkFresh, pushUndo, relPath, remember, resolveSafe, ToolError, walk, type DiffPreview, type Tool, type ToolContext } from "../tools";
+import { checkFresh, pushUndo, registerOfficeReader, relPath, remember, resolveSafe, ToolError, walk, type DiffPreview, type Tool, type ToolContext } from "../tools";
 import { createDocx, describeDocx, type Letterhead, type Signature } from "./docx-write";
-import { docxReplace } from "./docx-read";
+import { docxReplace, docxToMarkdown } from "./docx-read";
 import { docxSuggest } from "./track";
 import { documentUnits } from "./locate";
 import { countsLine, isNotable, scanDocumentPii } from "./pii";
@@ -15,7 +15,7 @@ import { pdfTools } from "./tools-pdf";
 import { renderTools } from "./tools-render";
 import { utilTools } from "./tools-utils";
 import { citeToken } from "./locate";
-import { extOf, fold, formatSections, isReadableDocument, readDocumentSections } from "./readdoc";
+import { extOf, fold, formatSections, paragraphOffset, isReadableDocument, mdBlocks, readDocumentSections } from "./readdoc";
 import { createXlsx, describeXlsx, editXlsx, sheetRowCount, type SheetSpec } from "./xlsx";
 import { genHeader, generateRows, validateGen, type GenSpec } from "./gen";
 
@@ -177,6 +177,13 @@ async function loadPptxImages(ctx: ToolContext, content: string): Promise<Record
   return images;
 }
 
+/** Số ¶ mới sau khi chèn/xoá (đầu mỗi đoạn), để sửa tiếp được ngay mà không phải đọc lại cả tệp. */
+async function newOutline(bytes: Uint8Array): Promise<string> {
+  const blocks = mdBlocks(await docxToMarkdown(bytes));
+  if (blocks.length > 120) return "\nSố đoạn ¶ đã đổi: read_document lại trước lần sửa tiếp theo.";
+  return "\nSố đoạn ¶ đã đổi, số mới:\n" + blocks.map((b, i) => `¶${i + 1} ${/^\s*\|/.test(b) ? "(bảng) " : ""}${b.replace(/\s+/g, " ").slice(0, 50)}`).join("\n");
+}
+
 /** Danh sách tiêu đề slide đánh số (để mô hình không phải đọc lại tệp chỉ để kiểm tra). */
 function titleList(titles: string[], max = 30): string {
   const t = titles.slice(0, max).map((x, i) => `${i + 1}. ${x.length > 60 ? x.slice(0, 58) + "…" : x}`);
@@ -184,26 +191,40 @@ function titleList(titles: string[], max = 30): string {
   return t.join("\n");
 }
 
+/** Đọc tệp văn phòng thành chữ có đánh số ¶ (dùng chung cho read_document và read_file). */
+async function readOffice(ctx: ToolContext, a: any): Promise<string> {
+  const { abs, bytes } = await loadBinary(ctx, a.path, []);
+  let r;
+  try {
+    r = await readDocumentSections(bytes, extOf(abs), { sheet: a.sheet ? String(a.sheet) : undefined, range: a.range ? String(a.range) : undefined });
+  } catch (e) {
+    throw new ToolError((e as Error).message);
+  }
+  const st = await ctx.env.stat(abs);
+  if (st) ctx.readFiles.set(abs, st.mtimeMs);
+  let offset = Math.max(0, Math.floor(Number(a.offset) || 0));
+  // read_file gọi với `line`: Word thì là số đoạn ¶; số lớn hơn số đoạn, hay loại tệp khác, thì là vị trí ký tự mà lời nhắc "đọc tiếp" đưa ra
+  const line = Math.floor(Number(a.line) || 0);
+  const para = Math.floor(Number(a.para) || 0) || line;
+  if (para > 1 && /^(Word|Văn bản)$/.test(r.kind)) {
+    const at = paragraphOffset(r, para);
+    if (at < 0 && line) offset = line;
+    else if (at < 0) throw new ToolError(`${a.path} không có đoạn ¶${para}: tài liệu có ${-at - 1} đoạn.`, "bad_args");
+    else offset = at;
+  } else if (line > 1) offset = line;
+  const out = formatSections(r, offset, Math.max(1000, Math.min(Math.floor(Number(a.max_chars) || Infinity), (ctx.maxOut ?? 12600) - 600)), true);
+  return out + (await piiNote(bytes, extOf(abs)));
+}
+
 export function officeTools(env: Env): Tool[] {
+  registerOfficeReader(env, { read: readOffice, units: async (bytes, path) => (await documentUnits(bytes, extOf(path))).units });
   const tools: Tool[] = [
     {
       name: "read_document", kind: "read", readonly: true, pathArg: "path",
       description: "Read a Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDF or text/CSV file as text. Word → markdown (headings, lists, tables); Excel → cell grid per sheet with formulas shown as [=...]; PowerPoint → slides with notes; PDF → pages. Always read a document before editing it or answering questions about it. Long output is paged with offset.",
-      parameters: { type: "object", properties: { path: S, sheet: { type: "string", description: "Excel: sheet name or number" }, range: { type: "string", description: "Excel: e.g. A1:F50" }, offset: { type: "integer", description: "continue reading from this character offset" }, max_chars: { type: "integer", description: "default 12000, max 30000" } }, required: ["path"] },
+      parameters: { type: "object", properties: { path: S, sheet: { type: "string", description: "Excel: sheet name or number" }, range: { type: "string", description: "Excel: e.g. A1:F50" }, offset: { type: "integer", description: "continue reading from this character offset" }, para: { type: "integer", description: "Word: start at paragraph ¶N (the number grep and read_document print)" }, max_chars: { type: "integer", description: "read less than the default" } }, required: ["path"] },
       summarize: (a) => String(a.path ?? "") + (a.sheet ? ` [${a.sheet}]` : "") + (a.range ? ` ${a.range}` : ""),
-      async run(ctx, a) {
-        const { abs, bytes } = await loadBinary(ctx, a.path, []);
-        let r;
-        try {
-          r = await readDocumentSections(bytes, extOf(abs), { sheet: a.sheet ? String(a.sheet) : undefined, range: a.range ? String(a.range) : undefined });
-        } catch (e) {
-          throw new ToolError((e as Error).message);
-        }
-        const st = await ctx.env.stat(abs);
-        if (st) ctx.readFiles.set(abs, st.mtimeMs);
-        const out = formatSections(r, Math.max(0, Math.floor(Number(a.offset) || 0)), Math.max(1000, Math.min(Math.floor(Number(a.max_chars) || 12000), 30000)), true);
-        return out + (await piiNote(bytes, extOf(abs)));
-      },
+      run: readOffice,
     },
     {
       name: "find_in_documents", kind: "read", readonly: true,
@@ -292,7 +313,7 @@ export function officeTools(env: Env): Tool[] {
     },
     {
       name: "docx_edit", kind: "edit", readonly: false, pathArg: "path", targetPath: (a) => a.save_as || a.path,
-      description: "Edit an EXISTING Word file paragraph by paragraph, keeping everything else. Paragraph numbers are the ¶N shown by read_document (numbered before this call). replace_paragraph [{para,text}] rewrites a whole paragraph (keeps its style); delete [para…] removes paragraphs or whole tables; insert_after [{para,text,style:'normal'|'heading1'|'heading2'|'heading3'|'bullet'|'numbered',bold,italic,align}] adds paragraphs after ¶N (text may have several lines; lines starting with | become a table); format [{para: N|[N…]|'all'|'headings', match?, bold, italic, underline, color, shade, size, font, align}] changes look (colors: #RRGGBB or names like đỏ, xanh dương, vàng); table [{table: n, op:'set_cell'|'add_row'|'delete_row', row, col?, text?, cells?[]}] edits tables (row/col are 1-based; add_row inserts after row). For small word-level fixes inside a paragraph prefer docx_replace (keeps run formatting). Read the file first; use save_as to keep the original (recommended).",
+      description: "Edit an EXISTING Word file paragraph by paragraph, keeping everything else. Paragraph numbers are the ¶N shown by read_document (numbered before this call). replace_paragraph [{para,text}] rewrites a whole paragraph (keeps its style); delete [para…] removes paragraphs or whole tables; insert_after [{para,text,style:'normal'|'heading1'|'heading2'|'heading3'|'bullet'|'numbered',bold,italic,align}] adds paragraphs after ¶N (text may have several lines; lines starting with | become a table); format [{para: N|[N…]|'all'|'headings', match?, bold, italic, underline, color, shade, size, font, align}] changes look (colors: #RRGGBB or names like đỏ, xanh dương, vàng); table [{table: n, op:'set_cell'|'add_row'|'delete_row', row, col?, text?, cells?[]}] edits tables (row/col are 1-based; add_row inserts after row and needs cells = one string per column). replace_paragraph on a table takes the whole new Markdown table. For small word-level fixes inside a paragraph prefer docx_replace (keeps run formatting). Read the file first; use save_as to keep the original (recommended).",
       parameters: { type: "object", properties: {
         path: S, save_as: { type: "string", description: "new .docx path; the original stays unchanged" },
         replace_paragraph: { type: "array", items: { type: "object", properties: { para: { type: "integer" }, text: S }, required: ["para", "text"] } },
@@ -328,13 +349,14 @@ export function officeTools(env: Env): Tool[] {
         try {
           res = await editDocx(bytes, opts);
         } catch (e) {
-          throw new ToolError((e as Error).message);
+          throw new ToolError((e as Error).message, "bad_args");
         }
+        if (res.unchanged && !a.save_as) return `${a.path}: nội dung đã đúng như yêu cầu từ trước, không cần ghi lại.`;
         let abs = src;
         let existed = true;
         if (a.save_as) ({ abs, existed } = await prepareWrite(ctx, a.save_as, ".docx"));
         const sv = await saveOffice(ctx, abs, res.bytes, existed);
-        return `Đã lưu ${relPath(ctx, sv.abs)}.\n` + (sv.note ? sv.note + "\n" : "") + res.changes.slice(0, 25).join("\n") + "\nSố đoạn ¶ đã thay đổi sau khi chèn/xoá: hãy read_document lại trước lần sửa tiếp theo.";
+        return `Đã lưu ${relPath(ctx, sv.abs)}.\n` + (sv.note ? sv.note + "\n" : "") + res.changes.slice(0, 25).join("\n") + (res.renumbered ? await newOutline(res.bytes) : "\nSố đoạn ¶ không đổi.");
       },
     },
     {
@@ -554,7 +576,7 @@ export function officeTools(env: Env): Tool[] {
     },
     {
       name: "create_pptx", kind: "edit", readonly: false, pathArg: "path",
-      description: "Create a PowerPoint (.pptx) from Markdown; slides separated by a line '---'. Slide = '## Title' then '- bullets' (nest by 2 spaces), paragraphs, tables, '![alt](file.png)'. 'Ghi chú: ...' = speaker notes. Chart: ```chart cột|ngang|đường|tròn|vành|vùng, optional 'title: ...', then a Markdown table. Layout is automatic: 2-4 bullets '92%: ...' = number cards; 3-6 '**Label**: ...' = cards; ordered list of 3-5 = timeline; '> quote' = quote slide; list + one chart/table/image = two columns. If the user states a number of slides, pass slide_count (total incl. cover and thank-you; the result has exactly that many). Otherwise cover, agenda (5+ slides) and thank-you are added (auto=false = none). Long deck: first call without append, then append=true with the next slides. The result lists slide titles: no need to read the file again.",
+      description: "Create a PowerPoint (.pptx) from Markdown; slides separated by a line '---'. Slide = '## Title' then '- bullets' (nest by 2 spaces), paragraphs, tables, '![alt](file.png)'. 'Ghi chú: ...' = speaker notes. Chart: ```chart cột|ngang|đường|tròn|vành|vùng, optional 'title: ...', then a Markdown table. Layout is automatic: 2-4 bullets '92%: ...' = number cards; 3-6 '**Label**: ...' = cards; ordered list of 3-5 = timeline; '> quote' = quote slide; list + one chart/table/image = two columns. If the user states a number of slides, pass slide_count (total incl. cover) and write exactly that many: they are kept as written; cover/agenda/thank-you fill in only if fewer. Otherwise cover, agenda (5+ slides) and thank-you are added (auto=false = none). Long deck: first call without append, then append=true with the next slides. The result lists slide titles: no need to read the file again.",
       parameters: { type: "object", properties: { path: S, content: { type: "string", description: "Markdown, slides separated by ---" }, slide_count: { type: "integer", description: "exact total number of slides the user asked for (cover and thank-you included)" }, footer: S, title: { type: "string", description: "deck title for the cover" }, subtitle: { type: "string", description: "cover subtitle: unit, presenter" }, auto: { type: "boolean", description: "false = exactly the slides you wrote (no cover/agenda/thank-you)" }, theme: { type: "string", enum: Object.keys(PPTX_THEMES), description: "color theme (default xanh)" }, append: { type: "boolean", description: "true = add these slides at the END of the deck at this path (created earlier or any existing .pptx)" } }, required: ["path", "content"] },
       summarize: (a) => String(a.path ?? ""),
       async preview(ctx, a) {
@@ -618,7 +640,7 @@ export function officeTools(env: Env): Tool[] {
           let r;
           try {
             const images = await loadPptxImages(ctx, a.content);
-            r = await createPptx({ content, footer, theme, images, title: a.title ?? savedTitle, subtitle: a.subtitle ?? savedSubtitle, auto: (a.auto ?? savedAuto) === false ? false : undefined, slideCount });
+            r = await createPptx({ content, footer, theme, images, title: a.title ?? savedTitle, subtitle: a.subtitle ?? savedSubtitle, auto: (a.auto ?? savedAuto) === false ? false : undefined, slideCount, request: ctx.request });
           } catch (e) {
             throw new ToolError((e as Error).message);
           }
