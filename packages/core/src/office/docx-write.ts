@@ -1,5 +1,5 @@
 import { brandName } from "../brand";
-import { parseBlocks, parseInline, runsText, type Align, type Block, type Run } from "./mdblocks";
+import { measure, numberingChain, parseBlocks, parseInline, runsText, type Align, type Block, type Run } from "./mdblocks";
 import * as modern from "./docx-modern";
 
 export interface Letterhead {
@@ -69,14 +69,15 @@ export async function createDocx(o: DocxOptions): Promise<Uint8Array> {
     { reference: "bullets", levels: !formal ? modern.bulletLevels(d, th) : [0, 1, 2, 3].map((level) => ({ level, format: d.LevelFormat.BULLET, text: ["•", "–", "▪", "·"][level], alignment: d.AlignmentType.LEFT, style: { paragraph: { indent: { left: 567 + level * 425, hanging: 283 } } } })) },
   ];
   let orderedCount = 0;
-  const makeOrderedRef = () => {
+  const makeOrderedRef = (start = 1) => {
     const ref = `num${orderedCount++}`;
-    numbering.push({ reference: ref, levels: !formal ? modern.orderedLevels(d, th) : [0, 1, 2, 3].map((level) => ({ level, format: [d.LevelFormat.DECIMAL, d.LevelFormat.LOWER_LETTER, d.LevelFormat.LOWER_ROMAN, d.LevelFormat.DECIMAL][level], text: `%${level + 1}.`, alignment: d.AlignmentType.LEFT, style: { paragraph: { indent: { left: 567 + level * 425, hanging: 340 } } } })) });
+    numbering.push({ reference: ref, levels: !formal ? modern.orderedLevels(d, th, start) : [0, 1, 2, 3].map((level) => ({ level, start: level ? 1 : start, format: [d.LevelFormat.DECIMAL, d.LevelFormat.LOWER_LETTER, d.LevelFormat.LOWER_ROMAN, d.LevelFormat.DECIMAL][level], text: `%${level + 1}.`, alignment: d.AlignmentType.LEFT, style: { paragraph: { indent: { left: 567 + level * 425, hanging: 340 } } } })) });
     return ref;
   };
+  const orderedRef = numberingChain(makeOrderedRef);
 
   const textW = (landscape ? 16838 : 11906) - (formal ? 5 * CM : 2268); // bề rộng vùng chữ (twip)
-  const mc: modern.Ctx = { d, th, font, width: textW, orderedRef: makeOrderedRef, formal };
+  const mc: modern.Ctx = { d, th, font, width: textW, orderedRef, formal };
 
   const border = { style: d.BorderStyle.SINGLE, size: 4, color: "808080" };
   const borders = { top: border, bottom: border, left: border, right: border };
@@ -178,7 +179,7 @@ export async function createDocx(o: DocxOptions): Promise<Uint8Array> {
     else if (b.t === "quote") children.push(new d.Paragraph({ indent: { left: 567 }, border: { left: { style: d.BorderStyle.SINGLE, size: 12, color: "A0A0A0", space: 8 } }, spacing: { after: 120 }, children: mkRuns(b.runs, { italics: true }) }));
     else if (b.t === "code") b.text.split("\n").forEach((l, i, arr) => children.push(new d.Paragraph({ shading: { type: d.ShadingType.CLEAR, fill: "F2F2F2", color: "auto" }, spacing: { after: i === arr.length - 1 ? 120 : 0 }, children: [new d.TextRun({ text: l || " ", font: "Consolas", size: 20 })] })));
     else if (b.t === "list") {
-      const ref = b.items.some((it) => it.ordered) ? makeOrderedRef() : "bullets";
+      const ref = b.items.some((it) => it.ordered) ? orderedRef(b.items) : "bullets";
       for (const it of b.items) children.push(new d.Paragraph({ numbering: { reference: it.ordered ? ref : "bullets", level: it.level }, alignment: bodyAlign, spacing: { after: 60, line: formal ? 312 : 276 }, children: mkRuns(it.runs) }));
       children.push(new d.Paragraph({ spacing: { after: 60 }, children: [] }));
     } else if (b.t === "table") {
@@ -254,8 +255,8 @@ export function describeDocx(o: Pick<DocxOptions, "content" | "title" | "letterh
   const blocks = parseBlocks(o.content);
   const count = (t: Block["t"]) => blocks.filter((b) => b.t === t).length;
   const heads = blocks.filter((b): b is Extract<Block, { t: "heading" }> => b.t === "heading").slice(0, 10).map((b) => "  ".repeat(b.level - 1) + "• " + runsText(b.runs));
-  const words = blocks.reduce((n, b) => n + (b.t === "para" || b.t === "quote" ? runsText(b.runs).split(/\s+/).length : 0), 0);
-  return [`Văn bản Word${o.title ? ` “${o.title}”` : ""}: ${count("heading")} tiêu đề, ${count("para")} đoạn (~${words} từ), ${count("list")} danh sách, ${count("table")} bảng${o.letterhead ? ", có quốc hiệu/tiêu ngữ" : ""}${o.signature ? ", có chữ ký" : ""}.`, ...heads].join("\n");
+  const { words } = measure(o.content);
+  return [`Văn bản Word${o.title ? ` “${o.title}”` : ""}: ${count("heading")} tiêu đề, ${words} từ, ${count("para")} đoạn, ${count("list")} danh sách, ${count("table")} bảng${o.letterhead ? ", có quốc hiệu/tiêu ngữ" : ""}${o.signature ? ", có chữ ký" : ""}.`, ...heads].join("\n");
 }
 
 export { parseInline };

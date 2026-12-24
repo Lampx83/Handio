@@ -85,18 +85,35 @@ function topLevel(body: string): { kind: "p" | "tbl"; xml: string }[] {
 
 interface NumInfo {
   ordered: Map<string, boolean>; // `${numId}:${ilvl}` -> có đánh số?
+  /** `${numId}` -> bộ đếm dùng chung (nhiều numId cùng một khuôn thì Word đếm tiếp, trừ khi có startOverride). */
+  chain: Map<string, string>;
+  start: Map<string, number>; // `${bộ đếm}:${ilvl}` -> số bắt đầu
 }
 function parseNumbering(xml: string | null): NumInfo {
   const ordered = new Map<string, boolean>();
-  if (!xml) return { ordered };
+  const chain = new Map<string, string>();
+  const start = new Map<string, number>();
+  if (!xml) return { ordered, chain, start };
   const abs = new Map<string, Map<string, boolean>>();
   for (const m of xml.matchAll(/<w:abstractNum\b[^>]*w:abstractNumId="(\d+)"[^>]*>([\s\S]*?)<\/w:abstractNum>/g)) {
     const lv = new Map<string, boolean>();
-    for (const l of m[2].matchAll(/<w:lvl\b[^>]*w:ilvl="(\d+)"[^>]*>([\s\S]*?)<\/w:lvl>/g)) lv.set(l[1], !/<w:numFmt\s+w:val="(bullet|none)"/.test(l[2]));
+    for (const l of m[2].matchAll(/<w:lvl\b[^>]*w:ilvl="(\d+)"[^>]*>([\s\S]*?)<\/w:lvl>/g)) {
+      lv.set(l[1], !/<w:numFmt\s+w:val="(bullet|none)"/.test(l[2]));
+      start.set(`a${m[1]}:${l[1]}`, Number(/<w:start\s+w:val="(\d+)"/.exec(l[2])?.[1] ?? 1));
+    }
     abs.set(m[1], lv);
   }
   for (const m of xml.matchAll(/<w:num\b[^>]*w:numId="(\d+)"[^>]*>[\s\S]*?<w:abstractNumId\s+w:val="(\d+)"/g)) for (const [lvl, isOrd] of abs.get(m[2]) ?? []) ordered.set(`${m[1]}:${lvl}`, isOrd);
-  return { ordered };
+  for (const m of xml.matchAll(/<w:num\b[^>]*w:numId="(\d+)"[^>]*>([\s\S]*?)<\/w:num>/g)) {
+    const a = /<w:abstractNumId\s+w:val="(\d+)"/.exec(m[2])?.[1] ?? "";
+    const over = [...m[2].matchAll(/<w:lvlOverride\b[^>]*w:ilvl="(\d+)"[^>]*>\s*<w:startOverride\s+w:val="(\d+)"/g)];
+    chain.set(m[1], over.length ? `n${m[1]}` : `a${a}`);
+    if (over.length) {
+      for (const [k, v] of [...start]) if (k.startsWith(`a${a}:`)) start.set(`n${m[1]}:${k.split(":")[1]}`, v);
+      for (const o of over) start.set(`n${m[1]}:${o[1]}`, Number(o[2]));
+    }
+  }
+  return { ordered, chain, start };
 }
 
 const cellText = (tc: string): string =>
@@ -125,6 +142,14 @@ export async function docxToMarkdown(bytes: Uint8Array): Promise<string> {
   const num = parseNumbering((await zip.file("word/numbering.xml")?.async("string")) ?? null);
   const body = /<w:body>([\s\S]*)<\/w:body>/.exec(xml)?.[1] ?? xml;
   const out: string[] = [];
+  const counters = new Map<string, number>();
+  const nextNumber = (numId: string, lvl: number): number => {
+    const c = num.chain.get(numId) ?? numId;
+    const n = (counters.get(`${c}:${lvl}`) ?? (num.start.get(`${c}:${lvl}`) ?? 1) - 1) + 1;
+    counters.set(`${c}:${lvl}`, n);
+    for (let l = lvl + 1; l < 9; l++) counters.delete(`${c}:${l}`); // cấp con đếm lại
+    return n;
+  };
   for (const el of topLevel(body)) {
     if (el.kind === "tbl") {
       const t = tableToMarkdown(el.xml);
@@ -145,7 +170,7 @@ export async function docxToMarkdown(bytes: Uint8Array): Promise<string> {
       const ilvl = /<w:ilvl\s+w:val="(\d+)"/.exec(el.xml)?.[1] ?? "0";
       const numId = /<w:numId\s+w:val="(\d+)"/.exec(el.xml)?.[1] ?? "";
       const ord = num.ordered.get(`${numId}:${ilvl}`) ?? false;
-      out.push("  ".repeat(+ilvl) + (ord ? "1. " : "- ") + text);
+      out.push("  ".repeat(+ilvl) + (ord ? `${nextNumber(numId, +ilvl)}. ` : "- ") + text);
     } else if (/<w:jc\s+w:val="center"/.test(el.xml)) out.push(`<center>${text}</center>`);
     else out.push(text);
   }

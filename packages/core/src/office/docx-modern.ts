@@ -5,7 +5,7 @@
 import type * as Docx from "docx";
 import { colorHex } from "./colors";
 import { parseChart, type ChartSpec } from "./chart";
-import { parseBlocks, runsText, type Align, type Block, type Run } from "./mdblocks";
+import { parseBlocks, runsText, type Align, type Block, type ListItem, type Run } from "./mdblocks";
 
 type D = typeof Docx;
 type Para = InstanceType<D["Paragraph"]>;
@@ -64,7 +64,7 @@ export interface Ctx {
   /** Bề rộng vùng chữ (twip). */
   width: number;
   /** Tạo tham chiếu đánh số mới cho một danh sách số thứ tự. */
-  orderedRef: () => string;
+  orderedRef: (items: ListItem[]) => string;
   /** Kiểu formal chỉ dùng thanh biểu đồ; tiêu đề biểu đồ giữ màu đen theo thể thức. */
   formal?: boolean;
 }
@@ -96,8 +96,8 @@ const gap = (c: Ctx, twips: number): Para => new c.d.Paragraph({ spacing: { befo
 export function bulletLevels(d: D, th: Theme) {
   return [0, 1, 2, 3].map((level) => ({ level, format: d.LevelFormat.BULLET, text: ["•", "–", "▪", "·"][level], alignment: d.AlignmentType.LEFT, style: { run: { color: th.accent, bold: true }, paragraph: { indent: { left: 454 + level * 397, hanging: 284 } } } }));
 }
-export function orderedLevels(d: D, th: Theme) {
-  return [0, 1, 2, 3].map((level) => ({ level, format: [d.LevelFormat.DECIMAL, d.LevelFormat.LOWER_LETTER, d.LevelFormat.LOWER_ROMAN, d.LevelFormat.DECIMAL][level], text: `%${level + 1}.`, alignment: d.AlignmentType.LEFT, style: { run: { color: th.accent, bold: true }, paragraph: { indent: { left: 454 + level * 397, hanging: 340 } } } }));
+export function orderedLevels(d: D, th: Theme, start = 1) {
+  return [0, 1, 2, 3].map((level) => ({ level, start: level ? 1 : start, format: [d.LevelFormat.DECIMAL, d.LevelFormat.LOWER_LETTER, d.LevelFormat.LOWER_ROMAN, d.LevelFormat.DECIMAL][level], text: `%${level + 1}.`, alignment: d.AlignmentType.LEFT, style: { run: { color: th.accent, bold: true }, paragraph: { indent: { left: 454 + level * 397, hanging: 340 } } } }));
 }
 
 // ---- kiểu đoạn dùng cho Heading/Title/TOC ----
@@ -420,7 +420,7 @@ export function block(c: Ctx, b: Block, o: { first: boolean }): Child[] | null {
     case "table":
       return table(c, b);
     case "list": {
-      const ref = b.items.some((it) => it.ordered) ? c.orderedRef() : "bullets";
+      const ref = b.items.some((it) => it.ordered) ? c.orderedRef(b.items) : "bullets";
       return b.items.map((it, i) =>
         new d.Paragraph({ numbering: { reference: it.ordered ? ref : "bullets", level: it.level }, spacing: { before: 0, after: i === b.items.length - 1 ? 180 : 70, line: 288 }, children: mkRuns(c, it.runs) }),
       );

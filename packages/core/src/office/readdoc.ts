@@ -1,3 +1,4 @@
+import { measure } from "./mdblocks";
 import { docxToMarkdown } from "./docx-read";
 import { readPptx } from "./pptx";
 import { readXlsx } from "./xlsx";
@@ -73,7 +74,7 @@ export function formatSections(r: { kind: string; sections: DocSection[]; note?:
   const slice = full.slice(offset, offset + maxChars);
   const rest = full.length - (offset + slice.length);
   return (
-    `[${r.kind} — ${full.length} ký tự]\n` +
+    `[${r.kind} — ${full.length} ký tự${r.kind === "Word" || r.kind === "Văn bản" ? `, ${measure(full).words} từ` : ""}]\n` +
     (r.note ? `⚠ ${r.note}\n` : "") +
     slice +
     (rest > 0 ? `\n… (còn ${rest} ký tự; đọc tiếp bằng offset=${offset + slice.length})` : "")

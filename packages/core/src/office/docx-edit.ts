@@ -303,7 +303,7 @@ export async function editDocx(bytes: Uint8Array, o: DocxEditOptions): Promise<D
     if (seg.kind !== "p") throw new Error(`replace_paragraph: ¶${r.para} là ${describeTable(seg)}. Sửa ô bằng table: [{table:${tables.indexOf(seg) + 1}, op:'set_cell', row, col, text}].`);
     const old = text.get(seg)!;
     const [first = "", ...rest] = String(r.text ?? "").split("\n").filter((l, i, all) => all.length === 1 || !blank(l));
-    const md = mdMark(first);
+    const md = mdMark(/<w:numPr>/.test(old) ? first.replace(/^\s*\d{1,3}[.)]\s+/, "") : first); // Word tự đánh số: bỏ "2. " chép từ read_document
     const keep = !md.style || (md.style === "bullet" ? /<w:numPr>/.test(old) : isHeading(old)); // đoạn đã đúng kiểu: chỉ thay chữ, giữ định dạng
     text.set(seg, (keep ? para(md.text, pPrOf(old), firstRPr(old)) : build(seg, old, { text: first }).join("")) + (rest.length ? build(seg, old, { text: rest.join("\n") }).join("") : ""));
     note(`¶${r.para}: “${preview(paragraphText(old))}” → “${preview(String(r.text))}”`);
