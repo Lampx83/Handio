@@ -60,6 +60,8 @@ export interface ToolContext {
   undoStack: UndoEntry[];
   /** Số thứ tự lượt hỏi hiện tại (gắn vào mỗi thay đổi). */
   turn?: number;
+  /** Yêu cầu của người dùng trong lượt này: công cụ đối chiếu với tiêu đề, số lượng người dùng nêu rõ. */
+  request?: string;
   todos: Todo[];
   onTodos?: (t: Todo[]) => void;
   signal?: AbortSignal;

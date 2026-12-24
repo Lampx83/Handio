@@ -1533,6 +1533,7 @@ export class Agent {
     const userMsg: ChatMessage = { role: "user", content: userText };
     this.before = this.messages.filter((m) => m.role === "user" && s.isTurnStart(m)).map((m) => m.content ?? "").slice(-2);
     this.asks = [userText];
+    if (this.depth === 0) s.ctx.request = userText;
     this.messages.push(userMsg);
     if (this.depth === 0) s.beginTurn(userMsg);
     let stopRetries = 0;
@@ -1572,7 +1573,7 @@ export class Agent {
     try {
       for (let step = 0; step < maxSteps; step++) {
         if (signal?.aborted) throw new LlmError("Đã dừng.", 0, "abort");
-        if (this.depth === 0) for (const q of s.queue.splice(0)) this.asks.push(q), this.messages.push({ role: "user", content: "[Tin nhắn mới của người dùng, gửi khi bạn đang làm việc. Hãy tính đến nó ngay từ bước này]\n" + q });
+        if (this.depth === 0) for (const q of s.queue.splice(0)) this.asks.push(q), (s.ctx.request = this.asks.join("\n")), this.messages.push({ role: "user", content: "[Tin nhắn mới của người dùng, gửi khi bạn đang làm việc. Hãy tính đến nó ngay từ bước này]\n" + q });
         if (maxSteps >= 10 && maxSteps - step === Math.max(3, Math.floor(maxSteps * 0.15))) this.messages.push({ role: "user", content: `[Hệ thống] Chỉ còn ${maxSteps - step} bước trong lượt này. Hãy ưu tiên hoàn thành phần quan trọng nhất, rồi tóm tắt: đã làm gì và còn thiếu gì.` });
         // chống "quên việc chính": sa vào sửa một lỗi phụ nhiều bước thì mô hình mất mục tiêu ban đầu (người dùng phản ánh). Nhắc lại ĐÚNG câu giao việc
         // + danh sách việc cần làm: định kỳ mỗi 8 bước, hoặc sớm hơn khi các lệnh gần nhất liên tiếp lỗi.

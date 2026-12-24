@@ -167,6 +167,22 @@ describe("create_pptx với số slide cho trước", () => {
       expect(read).not.toMatch(/^\d+$/m); // số trang không lẫn vào nội dung
     }
   });
+  it("mô hình tự thêm bìa và cảm ơn làm thừa slide: bỏ chúng, giữ đủ các tiêu đề người dùng nêu", async () => {
+    const { run, ctx } = mk();
+    ctx.request = `Tạo a.pptx giới thiệu chương trình đào tạo, đúng 6 slide tính cả bìa, tiêu đề theo thứ tự: ${T.join("; ")}.`;
+    const heads = async () => [...(await run("read_document", { path: "a.pptx" })).matchAll(/^## Slide \d+: (.*)$/gm)].map((m) => m[1]);
+    const body = `## ${T[0]}\n- Ý một\n- Ý hai`;
+    for (const c of [`# GIỚI THIỆU CHƯƠNG TRÌNH ĐÀO TẠO\nKhoa Thử nghiệm\n\n---\n\n${deck(body)}`, `## Cử nhân Dữ liệu\nKhoa Thử nghiệm\n\n---\n\n${deck(body)}\n\n---\n\n## Cảm ơn\nHỏi đáp`]) {
+      const out = await run("create_pptx", { path: "a.pptx", content: c, slide_count: 6 });
+      expect(await heads()).toEqual(T);
+      expect(out).toMatch(/đã bỏ slide tự thêm/);
+      expect(await run("read_document", { path: "a.pptx" })).toContain("Ý hai"); // không mất ý, chuyển vào ghi chú
+    }
+    // không nêu tiêu đề: không tự bỏ bìa
+    ctx.request = "Làm bài 6 slide về trường";
+    await run("create_pptx", { path: "a.pptx", content: `# Trường\nKhoa\n\n---\n\n${deck(body)}`, slide_count: 6 });
+    expect((await heads())[0]).toBe("Trường");
+  });
   it("viết thừa: gộp tối thiểu và nói rõ đã gộp gì", async () => {
     const { run } = mk();
     const out = await run("create_pptx", { path: "a.pptx", content: deck(`## ${T[0]}\nKhoa`), slide_count: 5 });

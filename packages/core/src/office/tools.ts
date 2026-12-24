@@ -640,7 +640,7 @@ export function officeTools(env: Env): Tool[] {
           let r;
           try {
             const images = await loadPptxImages(ctx, a.content);
-            r = await createPptx({ content, footer, theme, images, title: a.title ?? savedTitle, subtitle: a.subtitle ?? savedSubtitle, auto: (a.auto ?? savedAuto) === false ? false : undefined, slideCount });
+            r = await createPptx({ content, footer, theme, images, title: a.title ?? savedTitle, subtitle: a.subtitle ?? savedSubtitle, auto: (a.auto ?? savedAuto) === false ? false : undefined, slideCount, request: ctx.request });
           } catch (e) {
             throw new ToolError((e as Error).message);
           }

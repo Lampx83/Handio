@@ -22,6 +22,8 @@ export interface PptxOptions {
   images?: Record<string, Uint8Array>;
   /** Tổng số slide người dùng yêu cầu (gồm bìa và cảm ơn): bộ dựng ĐẠT ĐÚNG số này (gộp slide ngắn nếu nhiều, không tách slide, mục lục chỉ khi còn chỗ và từ 8 slide). */
   slideCount?: number;
+  /** Yêu cầu gốc của người dùng: viết thừa slide thì bỏ bìa/cảm ơn/mục lục tự thêm trước khi phải gộp slide người dùng đã nêu tên. */
+  request?: string;
   /** Bảng màu tự đặt (thay cho `theme`), dùng khi chèn slide vào tệp không do bộ dựng tạo. */
   themeSpec?: Theme;
 }
@@ -318,6 +320,41 @@ function halve(s: SlideSpec): SlideSpec[] | null {
   ];
 }
 
+/** Tiêu đề có đứng riêng thành một mục trong yêu cầu không ("…: Giới thiệu; Mục tiêu; Học phí."), không tính khi chỉ là một phần của câu. */
+function namedIn(request: string, title: string): boolean {
+  const norm = (t: string) => t.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
+  const t = norm(title).replace(/^\d+\s*[.)\-:]\s+/, "").replace(/[.;:,]+$/, "");
+  const edge = '[\\s]*(?:^|$|[;,:.!?|/\\n"“”()\\[\\]•*-]|\\d[.)])[\\s]*';
+  const text = request.normalize("NFC").toLowerCase().replace(/[ \t]+/g, " ");
+  return t.length > 1 && new RegExp(`${edge}${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${edge}`, "m").test(text);
+}
+
+/** Thừa slide mà người dùng đã nêu tên từng slide: bỏ các slide khung (bìa, mục lục, cảm ơn) mô hình tự thêm, giữ nguyên slide được nêu tên. */
+function dropExtras(specs: SlideSpec[], request: string, n: number, warn: (t: string) => void): SlideSpec[] {
+  const named = specs.map((s) => !!s.title && namedIn(request, s.title));
+  if (specs.length <= n || named.filter(Boolean).length < 3) return specs;
+  const frame = (s: SlideSpec, i: number) => !named[i] && (s.cover || isAgendaTitle(s.title) || isClosingSpec(s, i === 0) || (i === 0 && s.blocks.every((b) => b.t === "para")));
+  let extra = specs.length - n;
+  const gone = new Set<number>();
+  for (let i = specs.length - 1; i >= 0 && extra > 0; i--) if (frame(specs[i], i)) gone.add(i), extra--;
+  if (!gone.size) return specs;
+  const out = specs.filter((_, i) => !gone.has(i));
+  let note = "";
+  // người dùng tính cả bìa: slide đầu tiên được nêu tên chính là bìa; ý của nó chuyển xuống ghi chú để không mất
+  if (gone.has(0) && !out[0].cover && /\bbìa(?![\p{L}])/iu.test(request)) {
+    const f = out[0];
+    const text = f.blocks.flatMap((b) => (b.t === "list" ? b.items.map((x) => runsText(x.runs)) : b.t === "para" ? [runsText(b.runs)] : []));
+    if (f.blocks.every((b) => b.t === "list" || b.t === "para")) {
+      const c = specs[0];
+      const same = c.title.trim().toLowerCase() === f.title.trim().toLowerCase();
+      out[0] = { ...f, cover: true, blocks: [...(same ? [] : [para(c.title)]), ...c.blocks.filter((b) => b.t === "para")].slice(0, 3), notes: [f.notes, ...text].filter(Boolean).join("\n") };
+      note = ` “${f.title}” thành bìa, các ý của nó nằm ở ghi chú người trình bày.`;
+    }
+  }
+  warn(`Bạn viết ${specs.length} slide, người dùng cần ${n}: đã bỏ slide tự thêm ${[...gone].sort((a, b) => a - b).map((i) => `“${specs[i].title}”`).join(", ")}, giữ nguyên các slide người dùng nêu tên.${note}`);
+  return out;
+}
+
 /** Đạt đúng `n` slide. Bìa, trang cảm ơn, mục lục chỉ tự thêm khi CÒN CHỖ: đã viết đủ số slide thì giữ nguyên từng slide, không gộp tiêu đề của người dùng. Gộp slide ngắn liền kề nếu nhiều, không tách (trừ khi thiếu), mục lục chỉ khi còn chỗ và từ 8 slide. */
 function fitToCount(specs: SlideSpec[], o: PptxOptions, footer: string, n: number, warn: (t: string) => void): SlideSpec[] {
   const auto = o.auto !== false;
@@ -394,7 +431,7 @@ function fitToCount(specs: SlideSpec[], o: PptxOptions, footer: string, n: numbe
  */
 function structureSpecs(specs: SlideSpec[], o: PptxOptions, footer: string, warn: (t: string) => void): SlideSpec[] {
   const want = Math.floor(Number(o.slideCount) || 0);
-  if (want >= 1) return fitToCount(specs, o, footer, Math.min(want, 80), warn);
+  if (want >= 1) return fitToCount(o.request ? dropExtras(specs, o.request, Math.min(want, 80), warn) : specs, o, footer, Math.min(want, 80), warn);
   if (o.auto === false) return specs;
   const out: SlideSpec[] = [];
   const deckTitle = (o.title ?? "").trim() || specs.find((s) => s.title)?.title || "Bài trình chiếu";
