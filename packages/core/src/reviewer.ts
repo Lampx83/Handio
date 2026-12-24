@@ -56,13 +56,15 @@ function facts(f: { path: string; text: string }, quoted: string[]): string {
   const seen = quoted.map((q) => `“${q}” ${low.split(flat(q)).length - 1} lần`);
   const m = measure(f.text.replace(/^\[[^\]\n]* ký tự[^\]\n]*\]\n/, ""));
   const list = [`${m.words} từ`, m.headings && `${m.headings} đề mục`, m.numbered && `${m.numbered} mục đánh số`, m.bullets && `${m.bullets} gạch đầu dòng`, m.tables && `${m.tables} bảng, ${m.rows} hàng dữ liệu`].filter(Boolean);
-  return ` (đếm bằng máy: ${list.join(", ")}${seen.length ? `; cụm từ trong ngoặc kép của yêu cầu xuất hiện: ${seen.join(", ")}` : ""})`;
+  return ` (đếm bằng máy: ${list.join(", ")}${seen.length ? `; cụm từ và tên mục nêu nguyên văn trong yêu cầu xuất hiện (0 lần = thiếu hoặc viết khác): ${seen.join(", ")}` : ""})`;
 }
 
 /** Cụm từ người dùng để trong ngoặc kép ("không dùng từ “sinh viên”"): mô hình hay bỏ sót khi tự dò. */
 function quotedPhrases(request: string): string[] {
   const all = [...request.matchAll(/"([^"\n]{2,60})"|“([^”\n]{2,60})”|«([^»\n]{2,60})»/g)].map((m) => (m[1] ?? m[2] ?? m[3]).trim());
-  return [...new Set(all)].filter((q) => /\p{L}/u.test(q) && !/^[\w-]+\.\w{2,5}$/.test(q)).slice(0, 12);
+  // "gồm đúng 3 mục theo thứ tự: Mở đầu; Nội dung; Kết luận." — tên mục nêu sẵn cũng phải có nguyên văn
+  for (const m of request.matchAll(/:\s*([^:\n;]{2,60}(?:;\s*[^:\n;.]{2,60}){2,})/g)) all.push(...m[1].split(";").map((x) => x.trim()));
+  return [...new Set(all)].filter((q) => /\p{L}/u.test(q) && !/^[\w-]+\.\w{2,5}$/.test(q)).slice(0, 20);
 }
 
 export function reviewPrompt(i: ReviewInput, maxChars = 36_000): ChatMessage[] {

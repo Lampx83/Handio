@@ -1,4 +1,5 @@
 // Các lỗi do lượt soát độc lập thứ hai tìm ra (nhánh "agent thông minh hơn").
+import { vnNumber } from "../src/grep-sum";
 import { describe, expect, it } from "vitest";
 import { LlmClient, MemoryEnv, builtinTools, office, parseReview, reviewPrompt, type ToolContext } from "../src";
 import { makeController } from "./helpers";
@@ -190,5 +191,33 @@ describe("create_pptx với số slide cho trước", () => {
   });
   it("mọi mục đều đạt mà vẫn chép lời mẫu vào problems: coi như không có lỗi", () => {
     expect(parseReview('{"checks":[{"yc":"a","thay":"b","ok":true}],"problems":["each failed check: exact place and what it should be"]}')).toEqual([]);
+  });
+});
+
+describe("máy cộng số và đếm tên mục thay mô hình", () => {
+  const doc = Array.from({ length: 48 }, (_, i) => `Điều ${i + 1}. Nhiệm vụ giao cho ${i % 2 ? "Phòng A" : "Phòng B"} chủ trì với kinh phí ${i + 1} triệu đồng.`).join("\n\n");
+  it("grep có ngoặc: tổng theo tên trên mọi chỗ khớp, kể cả khi danh sách bị cắt", async () => {
+    const { run, ctx } = mk();
+    ctx.maxOut = 4000;
+    await run("create_docx", { path: "q.docx", content: doc });
+    const out = await run("grep", { pattern: "giao cho (.+?) chủ trì với kinh phí (\\d+)", path: "q.docx" });
+    expect(out).toContain("CÒN NỮA");
+    expect(out).toContain("- Phòng A: 24 chỗ, tổng 600");
+    expect(out).toContain("- Phòng B: 24 chỗ, tổng 576");
+    expect(out).toContain("Tổng chung: 1176");
+    expect(out.length).toBeLessThan(4000);
+  });
+  it("không có ngoặc: gợi ý; ít chỗ khớp thì không", async () => {
+    const { run } = mk({ "a.txt": doc, "b.txt": "x 1\nx 2" });
+    expect(await run("grep", { pattern: "kinh phí \\d+", path: "a.txt" })).toMatch(/gọi lại với ngoặc/);
+    expect(await run("grep", { pattern: "x \\d", path: "b.txt" })).not.toMatch(/ngoặc/);
+    expect(await run("grep", { pattern: "x (\\d)", path: "b.txt" })).toContain("(tất cả): 2 chỗ, tổng 3");
+  });
+  it("đọc số kiểu Việt Nam", () => {
+    expect(["1.200.000", "12,5", "3.5", "1.200", "450 đồng", "abc"].map(vnNumber)).toEqual([1200000, 12.5, 3.5, 1200, 450, null]);
+  });
+  it("người soát được báo tên mục viết khác yêu cầu", () => {
+    const m = reviewPrompt({ requests: ["Soạn bc.docx gồm đúng 3 mục theo thứ tự: Tình hình; Kết quả; Phương hướng năm tới. Mục nào cũng ngắn."], files: [{ path: "bc.docx", text: "I. TÌNH HÌNH\nII. KẾT QUẢ\nIII. PHƯƠNG HƯỚNG NĂM HỌC TỚI" }], sources: [], report: "Xong" });
+    expect(m[1].content).toMatch(/“Tình hình” 1 lần, “Kết quả” 1 lần, “Phương hướng năm tới” 0 lần/);
   });
 });

@@ -1,4 +1,5 @@
 import { installPitfall, pythonMissingHint, timeoutMissingHint, toolNameAsCommand } from "./pitfalls";
+import { GroupSum } from "./grep-sum";
 import { isLongRunning } from "./processes";
 import { diffLines, type DiffLine } from "./diff";
 import type { DirEntry, Env } from "./env";
@@ -557,7 +558,7 @@ export function builtinTools(env: Env): Tool[] {
     },
     {
       name: "grep", kind: "read", readonly: true, pathArg: "path",
-      description: "Search file contents with a regex; returns file:line:text. Also searches inside Word, Excel, PowerPoint and PDF files (location = paragraph, cell or slide): the fastest way to collect every matching passage of a long document.",
+      description: "Search file contents with a regex; returns file:line:text. Also searches inside Word, Excel, PowerPoint and PDF files (location = paragraph, cell or slide): the fastest way to collect every matching passage of a long document. To add up or count values scattered in text, put ( ) around the name and the number, e.g. 'giao cho (.+?) chủ trì với kinh phí (\\d+)': the exact total per name over ALL matches is computed for you.",
       parameters: { type: "object", properties: { pattern: S, path: S, glob: { type: "string", description: "filter by file name, e.g. '*.py'" }, ignore_case: { type: "boolean" }, offset: { type: "integer", description: "skip the first N matches (continue a cut list)" } }, required: ["pattern"] },
       summarize: (a) => `${a.pattern ?? ""}${a.path && a.path !== "." ? " in " + a.path : ""}`,
       async run(ctx, a) {
@@ -580,17 +581,27 @@ export function builtinTools(env: Env): Tool[] {
         let scanned = 0;
         let officeLeft = 60;
         let binary = false;
+        const sum = new GroupSum(rx);
+        let digits = 0; // chỗ khớp có số: gợi ý cách để máy cộng
+        let cut = false;
         const missed: string[] = []; // tệp văn phòng chưa tìm được: phải nói ra, không trả lời là "không có"
         const hit = (f: string, loc: string | number, line: string): boolean => {
           const m = rx.exec(line);
-          if (!m || skip-- > 0) return false;
+          if (!m) return false;
+          sum.add(line);
+          if (cut || skip-- > 0) return false;
+          if (/\d/.test(m[0])) digits++;
           const row = `${relPath(ctx, f)}:${loc}:${around(line, m.index, m[0].length, rx)}`;
-          if (out.length >= max || (out.length && size + row.length > (ctx.maxOut ?? Infinity) - 200)) return true;
+          if (out.length >= max || (out.length && size + row.length > (ctx.maxOut ?? Infinity) - (sum.on ? 2500 : 400))) {
+            cut = true;
+            return !sum.on; // có ngoặc thì vẫn đi hết để tổng đúng, chỉ thôi in thêm dòng
+          }
           size += row.length + 1;
           out.push(row);
           return false;
         };
-        const full = () => out.join("\n") + `\n… (mới hiện ${out.length} kết quả, CÒN NỮA: gọi lại với offset=${from + out.length} để xem tiếp, hoặc thu hẹp tìm kiếm)`;
+        const tip = () => sum.text() || (digits >= 8 && !sum.on ? "\n💡 Cần cộng hoặc đếm theo tên thì gọi lại với ngoặc ( ) quanh tên và quanh số trong pattern: máy tính tổng chính xác cho từng tên." : "");
+        const full = () => out.join("\n") + `\n… (mới hiện ${out.length} kết quả, CÒN NỮA: gọi lại với offset=${from + out.length} để xem tiếp, hoặc thu hẹp tìm kiếm)` + tip();
         for await (const f of files) {
           if (ctx.signal?.aborted) break;
           if (a.glob && !matchGlob(a.glob, relPath(ctx, f))) continue;
@@ -620,7 +631,8 @@ export function builtinTools(env: Env): Tool[] {
         }
         if (!out.length && binary && st.isFile) throw new ToolError(`${a.path} là tệp nhị phân hoặc quá lớn nên grep không tìm bên trong được.`, "binary");
         const note = missed.length ? `\n⚠ Còn chưa tìm được trong ${missed.length} tệp (quá lớn, hỏng, có mật khẩu, hoặc quá 60 tệp một lần): ${missed.slice(0, 8).join(", ")}${missed.length > 8 ? "…" : ""}. Tìm riêng bằng path nếu cần.` : "";
-        return (out.length ? out.join("\n") : "(không có kết quả)") + note;
+        if (cut) return full() + note;
+        return (out.length ? out.join("\n") + tip() : "(không có kết quả)") + note;
       },
     },
     {
