@@ -68,6 +68,13 @@ function numberBlocks(text: string): string {
   return mdBlocks(text).map((b, i) => `¶${i + 1}${b.includes("\n") ? "\n" : " "}${b}`).join("\n");
 }
 
+/** Vị trí ký tự của ¶n trong chữ mà formatSections (cite) trả về; không có thì trả -(số đoạn) - 1. */
+export function paragraphOffset(r: { sections: DocSection[] }, n: number): number {
+  const full = r.sections.map((s) => (s.label ? `## ${s.label}\n${s.text}` : numberBlocks(s.text))).join("\n\n");
+  const at = new RegExp(`(^|\\n)¶${n}[ \\n]`).exec(full);
+  return at ? at.index + at[1].length : -(full.match(/(^|\n)¶\d+[ \n]/g)?.length ?? 0) - 1;
+}
+
 export function formatSections(r: { kind: string; sections: DocSection[]; note?: string }, offset = 0, maxChars = 12000, cite = false): string {
   const numbered = cite && (r.kind === "Word" || r.kind === "Văn bản");
   const full = r.sections.map((s) => (s.label ? `## ${s.label}\n${s.text}` : numbered ? numberBlocks(s.text) : s.text)).join("\n\n");

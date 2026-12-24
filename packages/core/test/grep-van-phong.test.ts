@@ -43,3 +43,15 @@ describe("grep trong tệp Word/Excel/PowerPoint/PDF", () => {
     await expect(run("grep", { pattern: "a", path: "hinh.png" })).rejects.toThrow(/nhị phân/);
   });
 });
+
+describe("đọc tiếp Word từ một đoạn ¶", () => {
+  it("read_document para=N và read_file offset=N đều bắt đầu ở ¶N mà grep vừa chỉ", async () => {
+    const { run } = await mk();
+    const a = await run("read_document", { path: "qc.docx", para: 129, max_chars: 1000 });
+    expect(a).toMatch(/\n¶129 Điều 129\./);
+    expect(a).not.toContain("¶128");
+    expect(a).toContain("149 triệu");
+    expect(await run("read_file", { path: "qc.docx", offset: 130, limit: 5 })).toMatch(/\n¶130 Điều 130\./);
+    await expect(run("read_document", { path: "qc.docx", para: 999 })).rejects.toThrow(/130 đoạn/);
+  });
+});

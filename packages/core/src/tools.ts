@@ -485,7 +485,7 @@ export function builtinTools(env: Env): Tool[] {
         if (st.isDir) throw new ToolError(`${a.path} là thư mục; dùng list_dir.`, "wrong_type");
         // mô hình hay gọi nhầm read_file cho tệp văn phòng: đọc luôn thay vì bắt gọi lại bằng read_document (offset ở đây là số dòng nên bỏ qua)
         const office = OFFICE_RE.test(p) ? officeReaders.get(ctx.env) : undefined;
-        if (office) return office.read(ctx, { path: a.path });
+        if (office) return office.read(ctx, { path: a.path, para: a.offset });
         const text = await readText(ctx, p);
         ctx.readFiles.set(p, st.mtimeMs);
         const lines = text.split("\n");

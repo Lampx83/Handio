@@ -15,7 +15,7 @@ import { pdfTools } from "./tools-pdf";
 import { renderTools } from "./tools-render";
 import { utilTools } from "./tools-utils";
 import { citeToken } from "./locate";
-import { extOf, fold, formatSections, isReadableDocument, mdBlocks, readDocumentSections } from "./readdoc";
+import { extOf, fold, formatSections, paragraphOffset, isReadableDocument, mdBlocks, readDocumentSections } from "./readdoc";
 import { createXlsx, describeXlsx, editXlsx, sheetRowCount, type SheetSpec } from "./xlsx";
 import { genHeader, generateRows, validateGen, type GenSpec } from "./gen";
 
@@ -202,7 +202,14 @@ async function readOffice(ctx: ToolContext, a: any): Promise<string> {
   }
   const st = await ctx.env.stat(abs);
   if (st) ctx.readFiles.set(abs, st.mtimeMs);
-  const out = formatSections(r, Math.max(0, Math.floor(Number(a.offset) || 0)), Math.max(1000, Math.min(Math.floor(Number(a.max_chars) || Infinity), (ctx.maxOut ?? 12600) - 600)), true);
+  let offset = Math.max(0, Math.floor(Number(a.offset) || 0));
+  const para = Math.floor(Number(a.para) || 0);
+  if (para > 1 && /^(Word|Văn bản)$/.test(r.kind)) {
+    const at = paragraphOffset(r, para);
+    if (at < 0) throw new ToolError(`${a.path} không có đoạn ¶${para}: tài liệu có ${-at - 1} đoạn.`, "bad_args");
+    offset = at;
+  }
+  const out = formatSections(r, offset, Math.max(1000, Math.min(Math.floor(Number(a.max_chars) || Infinity), (ctx.maxOut ?? 12600) - 600)), true);
   return out + (await piiNote(bytes, extOf(abs)));
 }
 
@@ -212,7 +219,7 @@ export function officeTools(env: Env): Tool[] {
     {
       name: "read_document", kind: "read", readonly: true, pathArg: "path",
       description: "Read a Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDF or text/CSV file as text. Word → markdown (headings, lists, tables); Excel → cell grid per sheet with formulas shown as [=...]; PowerPoint → slides with notes; PDF → pages. Always read a document before editing it or answering questions about it. Long output is paged with offset.",
-      parameters: { type: "object", properties: { path: S, sheet: { type: "string", description: "Excel: sheet name or number" }, range: { type: "string", description: "Excel: e.g. A1:F50" }, offset: { type: "integer", description: "continue reading from this character offset" }, max_chars: { type: "integer", description: "read less than the default" } }, required: ["path"] },
+      parameters: { type: "object", properties: { path: S, sheet: { type: "string", description: "Excel: sheet name or number" }, range: { type: "string", description: "Excel: e.g. A1:F50" }, offset: { type: "integer", description: "continue reading from this character offset" }, para: { type: "integer", description: "Word: start at paragraph ¶N (the number grep and read_document print)" }, max_chars: { type: "integer", description: "read less than the default" } }, required: ["path"] },
       summarize: (a) => String(a.path ?? "") + (a.sheet ? ` [${a.sheet}]` : "") + (a.range ? ` ${a.range}` : ""),
       run: readOffice,
     },
