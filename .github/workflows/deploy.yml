@@ -58,6 +58,8 @@ jobs:
         with: { node-version: 22, cache: npm }
       - name: Dựng web
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.action == 'rollback') }}
+        env:
+          NEU_WEB_EXTRA_SCRIPT: deploy/web-extra/le-hoi.js,deploy/web-extra/le-hoi-rieng.js   # trang trí ngày lễ, chỉ bản của Trường
         run: |
           npm ci
           NODE_ENV=production npm run build -w @neu/agent-web

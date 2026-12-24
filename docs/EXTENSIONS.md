@@ -102,3 +102,7 @@ Mã nguồn gọi sản phẩm là **Handio**; mỗi nơi triển khai tự đ�
 | Desktop | tên mặc định lấy từ `setBrandName` trong lõi; bản dựng riêng cho nơi khác đổi `productName`/`copyright` trong `apps/desktop/electron-builder.yml` |
 
 Tên áp dụng cho: giao diện, hướng dẫn và bài học, lời nhắc của agent, thông tin tác giả trong tệp Word/Excel/PowerPoint do agent tạo, hộp thoại và thư mục dự án mặc định của bản Desktop. Quy ước khi viết nội dung: dùng chữ "Handio" làm tên sản phẩm, hiển thị tự đổi qua `brandText()`/`brandify()`; chuỗi mới trong mã nên gọi `brandName()`. Trang giới thiệu và quản trị của máy NEU (`deploy/220`) viết thẳng "NEU Agent" vì chỉ dành cho nơi đó.
+
+## Script riêng của nơi triển khai (bản web)
+
+Đặt `NEU_WEB_EXTRA_SCRIPT=<đường dẫn từ gốc kho>` (nhiều tệp thì cách nhau dấu phẩy) lúc dựng web: tệp `.js` (và `.css` cùng tên nếu có) được chép vào bản dựng và gắn vào `index.html`. Không đặt thì trang giữ nguyên; CSP không đổi nên chỉ chạy được tệp cùng nguồn. Bản của Trường dùng nó cho trang trí ngày lễ (`deploy/web-extra/`: `le-hoi.js` là tệp dùng chung của các hệ thống, đừng sửa; `le-hoi-rieng.js` là bộ hình của NEU Agent; bật trong `deploy.yml`).
