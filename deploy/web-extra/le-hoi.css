@@ -1,0 +1,2 @@
+/* Chỉ trang trí ở màn hình bắt đầu: đang trò chuyện, soạn mã hay thiết kế thì ẩn. */
+body:not(:has(.panel:not([hidden]) .welcome)) #le-hoi-root { display: none; }
