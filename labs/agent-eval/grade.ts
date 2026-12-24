@@ -119,6 +119,8 @@ export class Grader {
     for (const t of o.includes ?? []) this.add(`${p} có “${t}”`, all.includes(nfc(t)));
     for (const t of o.excludes ?? []) this.add(`${p} không còn “${t}”`, !all.includes(nfc(t)));
     if (o.titlesInOrder) {
+      const joined = s.filter((x) => o.titlesInOrder!.filter((t) => nfc(x.label).includes(nfc(t))).length > 1).map((x) => x.label);
+      this.add(`${p} mỗi tiêu đề một slide riêng`, !joined.length, `bị gộp: ${joined.join(" | ")}`);
       let at = 0;
       const miss: string[] = [];
       for (const t of o.titlesInOrder) {

@@ -19,6 +19,7 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 - **Tài liệu dài không còn bị đọc thiếu**: agent biết còn phần chưa đọc và đọc tiếp, thay vì tưởng đã đọc hết.
 - **Sửa bảng Word đúng ô**: bảng có nhiều ô trống giống nhau trước đây có thể bị điền nhầm ô đầu tiên; thêm hàng không còn ra hàng trống; dấu `##`, `**` không lọt vào văn bản.
 - **Mục đánh số trong Word chạy tiếp 1, 2, 3** khi giữa các mục có đoạn văn hay bảng, trước đây mục nào cũng thành “1.”.
+- **Bài trình chiếu đúng số slide và đúng tiêu đề bạn nêu**: không còn bị chen trang “Cảm ơn” rồi gộp hai mục vào một slide.
 - **Đếm từ bằng máy**: yêu cầu “khoảng 200 từ”, “đúng 3 mục” được kiểm bằng số đo thật.
 - **Báo đúng tệp đã tạo**: agent không còn báo "đã tạo" một tệp không có thật, và không lưu nhầm vào thư mục con lồng nhau.
 - Mở nhầm Word, Excel, PowerPoint, PDF bằng công cụ đọc văn bản thì nay đọc luôn, không báo lỗi.

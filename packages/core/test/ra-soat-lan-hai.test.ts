@@ -1,6 +1,6 @@
 // Các lỗi do lượt soát độc lập thứ hai tìm ra (nhánh "agent thông minh hơn").
 import { describe, expect, it } from "vitest";
-import { LlmClient, MemoryEnv, builtinTools, office, reviewPrompt, type ToolContext } from "../src";
+import { LlmClient, MemoryEnv, builtinTools, office, parseReview, reviewPrompt, type ToolContext } from "../src";
 import { makeController } from "./helpers";
 
 const mk = (seed: Record<string, string> = {}) => {
@@ -152,5 +152,27 @@ describe("soát, dừng, hỏi cửa sổ ngữ cảnh", () => {
     await c.contextWindow();
     await c.contextWindow();
     expect(n).toBe(1);
+  });
+});
+
+describe("create_pptx với số slide cho trước", () => {
+  const T = ["Giới thiệu chương trình", "Mục tiêu đào tạo", "Chuẩn đầu ra", "Khung chương trình", "Học phí", "Thông tin liên hệ"];
+  const deck = (first: string, titles = T.slice(1)) => [first, ...titles.map((t) => `## ${t}\n- Ý một\n- Ý hai\n- Ý ba`)].join("\n\n---\n\n");
+  it("đã viết đủ số slide thì giữ nguyên từng tiêu đề, không thêm bìa/cảm ơn, không gộp", async () => {
+    const { run } = mk();
+    for (const first of [`## ${T[0]}\nKhoa Thử nghiệm`, `# ${T[0]}\nKhoa Thử nghiệm`, `## ${T[0]}\n- Ý một\n- Ý hai`]) {
+      await run("create_pptx", { path: "a.pptx", content: deck(first), slide_count: 6 });
+      const read = await run("read_document", { path: "a.pptx" });
+      expect([...read.matchAll(/^## Slide \d+: (.*)$/gm)].map((m) => m[1])).toEqual(T);
+      expect(read).not.toMatch(/^\d+$/m); // số trang không lẫn vào nội dung
+    }
+  });
+  it("viết thừa: gộp tối thiểu và nói rõ đã gộp gì", async () => {
+    const { run } = mk();
+    const out = await run("create_pptx", { path: "a.pptx", content: deck(`## ${T[0]}\nKhoa`), slide_count: 5 });
+    expect(out).toMatch(/viết 6 slide nhưng cần 5.*gộp 1 cặp.* & /);
+  });
+  it("mọi mục đều đạt mà vẫn chép lời mẫu vào problems: coi như không có lỗi", () => {
+    expect(parseReview('{"checks":[{"yc":"a","thay":"b","ok":true}],"problems":["each failed check: exact place and what it should be"]}')).toEqual([]);
   });
 });

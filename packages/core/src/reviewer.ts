@@ -49,6 +49,7 @@ const clip = (s: string, n: number): string => (s.length <= n ? s : s.slice(0, n
 
 /** Mô hình đếm rất kém: đưa sẵn số đo để soát các yêu cầu "bao nhiêu từ, mấy mục". */
 function facts(f: { path: string; text: string }, quoted: string[]): string {
+  if (/\.pptx$/i.test(f.path)) return ` (đếm bằng máy: ${f.text.match(/^## Slide \d+/gm)?.length ?? 0} slide; slide 1 là bìa; thẻ và số liệu in thành hai dòng nhãn, nội dung nhưng chỉ là một ý)`;
   if (!/\.(docx|md|txt)$/i.test(f.path)) return "";
   const flat = (x: string) => x.normalize("NFC").toLowerCase().replace(/\s+/g, " ");
   const low = flat(f.text);
@@ -85,7 +86,8 @@ export function parseReview(text: string): string[] {
   const tidy = (list: unknown[]) => list.filter((x): x is string => typeof x === "string" && x.trim().length > 3).map((x) => x.trim().slice(0, 400)).slice(0, 5);
   const m = /\{[\s\S]*\}/.exec(text);
   try {
-    const p = (JSON.parse(m?.[0] ?? "") as { problems?: unknown }).problems;
+    const { problems: p, checks } = JSON.parse(m?.[0] ?? "") as { problems?: unknown; checks?: { ok?: unknown }[] };
+    if (Array.isArray(checks) && checks.length && checks.every((c) => c?.ok === true)) return []; // mục nào cũng đạt mà vẫn nêu lỗi: chép lại lời mẫu
     return Array.isArray(p) ? tidy(p) : [];
   } catch {
     // hết chỗ giữa chừng: vẫn lấy được các mục đã soát xong và không đạt

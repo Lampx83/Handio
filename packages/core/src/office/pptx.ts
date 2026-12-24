@@ -318,22 +318,26 @@ function halve(s: SlideSpec): SlideSpec[] | null {
   ];
 }
 
-/** Đạt đúng `n` slide: bìa + nội dung + cảm ơn; gộp slide ngắn liền kề nếu nhiều, không tách (trừ khi thiếu), mục lục chỉ khi còn chỗ và từ 8 slide. */
+/** Đạt đúng `n` slide. Bìa, trang cảm ơn, mục lục chỉ tự thêm khi CÒN CHỖ: đã viết đủ số slide thì giữ nguyên từng slide, không gộp tiêu đề của người dùng. Gộp slide ngắn liền kề nếu nhiều, không tách (trừ khi thiếu), mục lục chỉ khi còn chỗ và từ 8 slide. */
 function fitToCount(specs: SlideSpec[], o: PptxOptions, footer: string, n: number, warn: (t: string) => void): SlideSpec[] {
   const auto = o.auto !== false;
   const deckTitle = (o.title ?? "").trim() || specs.find((s) => s.title)?.title || "Bài trình chiếu";
   let body = specs.slice();
-  if (body[0] && !body[0].cover && body[0].title.trim() === deckTitle) body[0] = { ...body[0], title: "Tổng quan" };
+  let room = n - specs.length;
+  // "## Tên bài" chỉ kèm vài dòng chữ (đơn vị, người trình bày) ở đầu: chính là bìa
+  if (body.length > 2 && !body[0].cover && body[0].title && body[0].blocks.length <= 3 && body[0].blocks.every((b) => b.t === "para")) body[0] = { ...body[0], cover: true };
+  if (room > 0 && body[0] && !body[0].cover && body[0].title.trim() === deckTitle) body[0] = { ...body[0], title: "Tổng quan" };
   let cover: SlideSpec | null = null;
   if (body[0]?.cover) cover = body.shift()!;
-  else if (auto) {
+  else if (auto && room > 0) {
+    room--;
     const sub = [(o.subtitle ?? "").trim() || footer, `Ngày ${ds(new Date())}`].filter(Boolean).join("\n");
     cover = { title: deckTitle, blocks: sub ? [para(sub)] : [], notes: "", cover: true };
   }
   if (cover && o.subtitle && !cover.blocks.length) cover = { ...cover, blocks: [para(o.subtitle)] };
   let closing: SlideSpec | null = null;
   if (body.length && isClosingSpec(body[body.length - 1], false) && (cover || body.length > 1)) closing = body.pop()!;
-  else if (auto && n >= 3) closing = { title: "Cảm ơn quý vị đã lắng nghe", blocks: [para("Rất mong nhận được ý kiến đóng góp.")], notes: "", cover: false };
+  else if (auto && n >= 3 && room > 0) closing = { title: "Cảm ơn quý vị đã lắng nghe", blocks: [para("Rất mong nhận được ý kiến đóng góp.")], notes: "", cover: false };
   let reserved = (cover ? 1 : 0) + (closing ? 1 : 0);
   if (n - reserved < 1 && closing) {
     closing = null;
@@ -345,7 +349,7 @@ function fitToCount(specs: SlideSpec[], o: PptxOptions, footer: string, n: numbe
   }
   const slots = Math.max(1, n - reserved);
   // nhiều hơn chỗ: gộp cặp liền kề nhẹ nhất
-  let merged = 0;
+  const merged: string[] = [];
   while (body.length > slots && body.length > 1) {
     let at = 0;
     let best = Infinity;
@@ -356,10 +360,11 @@ function fitToCount(specs: SlideSpec[], o: PptxOptions, footer: string, n: numbe
         at = i;
       }
     }
-    body.splice(at, 2, mergeSpecs(body[at], body[at + 1]));
-    merged++;
+    const one = mergeSpecs(body[at], body[at + 1]);
+    body.splice(at, 2, one);
+    merged.push(one.title);
   }
-  if (merged) warn(`Nội dung nhiều hơn chỗ: đã gộp ${merged} cặp slide ngắn liền kề để đủ ${n} slide.`);
+  if (merged.length) warn(`Bạn viết ${specs.length} slide nhưng cần ${n}: đã gộp ${merged.length} cặp liền kề (${merged.slice(-4).map((t) => `“${t}”`).join(", ")}). Nếu người dùng nêu sẵn tiêu đề từng slide thì viết lại đúng ${n} slide.`);
   // mục lục: chỉ khi còn chỗ và từ 8 slide
   const titled = body.filter((s) => s.title);
   if (auto && n >= 8 && body.length < slots && titled.length >= 5 && !body.some((s) => isAgendaTitle(s.title))) body = [agendaOf(body), ...body];
@@ -867,6 +872,7 @@ export async function readPptx(bytes: Uint8Array): Promise<{ label: string; text
         continue;
       }
       if (/<p:cNvPr\b[^>]*\bname="deco"/.test(sp)) continue; // số/biểu tượng trang trí, không phải nội dung
+      if (/<a:fld\b[^>]*\btype="slidenum"/.test(sp)) continue; // số trang
       const texts = paraTexts(sp);
       if (!texts.length) continue;
       if (!title && /<p:ph[^>]*type="(title|ctrTitle)"/.test(sp)) title = texts.join(" ");
