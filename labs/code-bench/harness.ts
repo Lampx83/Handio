@@ -52,7 +52,7 @@ export async function runAgent(o: { dir: string; prompt: string; baseUrl: string
     } else if (e.type === "tool_start" && e.depth === 0) {
       run.steps++;
       run.tools[e.name] = (run.tools[e.name] ?? 0) + 1;
-      run.trace.push(`→ ${e.name}: ${e.summary.slice(0, 140)}`);
+      run.trace.push(`→ ${e.name}: ${e.summary.slice(0, 140)}`, `    ${JSON.stringify(e.args ?? {}).slice(0, 500)}`);
     } else if (e.type === "tool_result" && e.depth === 0) {
       if (!e.ok) {
         run.toolErrors++;

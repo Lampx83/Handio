@@ -99,7 +99,8 @@ async function splitRuns(pptx: Uint8Array): Promise<Uint8Array> {
   const zip = await JSZip.loadAsync(pptx);
   for (const name of Object.keys(zip.files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))) {
     const xml = await zip.file(name)!.async("string");
-    zip.file(name, xml.replace(/<a:r>(<a:rPr[^>]*?(?:\/>|>[\s\S]*?<\/a:rPr>))<a:t>([^<]*?Doanh thu )(quý 3[^<]*)<\/a:t><\/a:r>/g, "<a:r>$1<a:t>$2</a:t></a:r><a:r>$1<a:t>$3</a:t></a:r>"));
+    // từng <a:r> một: mẫu bắt cả tệp từng nuốt qua nhiều ô chữ và làm vỡ đề
+    zip.file(name, xml.replace(/<a:r>((?:(?!<\/a:r>)[\s\S])*?)<a:t>([^<]*?Doanh thu )(quý 3[^<]*)<\/a:t><\/a:r>/g, "<a:r>$1<a:t>$2</a:t></a:r><a:r>$1<a:t>$3</a:t></a:r>"));
   }
   return new Uint8Array(await zip.generateAsync({ type: "uint8array" }));
 }
@@ -114,6 +115,92 @@ const TITLES = ["Giới thiệu chương trình", "Mục tiêu đào tạo", "Ch
 const DOC_HEADINGS = ["Đặc điểm tình hình", "Hoạt động đào tạo", "Kết quả học tập", "Nghiên cứu khoa học", "Hợp tác doanh nghiệp", "Phương hướng năm tới"];
 
 const HOC_PHI_BUG = ["// Tính học phí theo số tín chỉ", "const DON_GIA = 450000;", "", "function tinhHocPhi(soTinChi, mienGiam) {", "\tconst goc = soTinChi * DON_GIA;", "\t// mienGiam tính theo phần trăm", "\treturn goc - mienGiam;", "}", "", "module.exports = { tinhHocPhi };", ""].join("\r\n");
+
+// --- Quy chế dài (~95.000 ký tự): phải đọc hết mới tổng hợp được, vượt cửa sổ 32k token ---
+const DON_VI = ["Phòng Đào tạo", "Phòng Khảo thí", "Thư viện", "Viện Số liệu", "Trung tâm Ngoại ngữ", "Phòng Công tác sinh viên"];
+const DOAN_DEM = [
+  "Đơn vị chủ trì có trách nhiệm xây dựng kế hoạch chi tiết, phân công người phụ trách, theo dõi tiến độ hằng tháng và báo cáo kịp thời khi có phát sinh ngoài dự kiến.",
+  "Việc phối hợp giữa các đơn vị thực hiện theo nguyên tắc một đầu mối, hồ sơ chuyển giao phải có biên bản và được lưu trữ đầy đủ theo quy định hiện hành về công tác văn thư.",
+  "Các nội dung chuyên môn được lấy ý kiến rộng rãi của giảng viên, người học và chuyên gia trước khi ban hành; ý kiến góp ý phải được tổng hợp và giải trình công khai.",
+  "Trong quá trình triển khai, đơn vị chủ động rà soát rủi ro, đề xuất phương án thay thế và không làm ảnh hưởng tới hoạt động giảng dạy thường xuyên của nhà trường.",
+  "Kết quả thực hiện là một căn cứ để đánh giá mức độ hoàn thành nhiệm vụ cuối năm của tập thể và cá nhân tham gia, đồng thời là cơ sở xây dựng kế hoạch của năm tiếp theo.",
+];
+const NHIEM_VU = Array.from({ length: 48 }, (_, i) => ({ so: i + 1, dv: DON_VI[(i * 5 + Math.floor(i / 6)) % 6], tien: 20 + ((i * 53) % 97) }));
+const DIEU_CHINH = [{ so: 7, tien: 150 }, { so: 23, tien: 12 }, { so: 41, tien: 88 }];
+const tienCuoi = (n: (typeof NHIEM_VU)[number]) => DIEU_CHINH.find((d) => d.so === n.so)?.tien ?? n.tien;
+const QUY_CHE = NHIEM_VU.map((n) => `## Điều ${n.so}. Nhiệm vụ số ${n.so}\n\n${[0, 1, 2, 3, 4].map((k) => DOAN_DEM[(n.so + k) % 5]).join(" ")}\n\nNhiệm vụ này giao cho ${n.dv} chủ trì với kinh phí ${n.tien} triệu đồng, lấy từ nguồn chi thường xuyên.\n\n${[1, 3, 0, 2, 4].map((k) => DOAN_DEM[(n.so + k) % 5]).join(" ")}`).join("\n\n")
+  + `\n\n## Điều 49. Điều chỉnh\n\n${DIEU_CHINH.map((d) => `Kinh phí của nhiệm vụ số ${d.so} được điều chỉnh thành ${d.tien} triệu đồng, thay cho mức đã nêu ở Điều ${d.so}.`).join(" ")}`;
+const tongDonVi = (dv: string) => NHIEM_VU.filter((n) => n.dv === dv).reduce((a, n) => a + tienCuoi(n), 0);
+
+// --- Đối chiếu báo cáo với bảng tổng hợp ---
+const LOP = Array.from({ length: 8 }, (_, i) => ({ ma: `L${i + 1}`, si_so: 40 + ((i * 7) % 13), dat: 30 + ((i * 11) % 9), hoc_bong: 2 + ((i * 3) % 5) }));
+const SAI: Record<string, { cot: "si_so" | "dat" | "hoc_bong"; ghi: number }> = { L2: { cot: "dat", ghi: 1 }, L5: { cot: "si_so", ghi: -2 }, L8: { cot: "hoc_bong", ghi: 1 } };
+const ghiO = (l: (typeof LOP)[number], c: "si_so" | "dat" | "hoc_bong") => l[c] + (SAI[l.ma]?.cot === c ? SAI[l.ma].ghi : 0);
+
+// --- Điểm học phần: luật ghi trong README, bộ thử ẩn chỉ bộ chấm có ---
+const DIEM_README = `# Tính điểm trung bình tích luỹ
+
+\`diemTichLuy(ds)\` nhận danh sách \`{ ma, tinChi, diem }\` theo thứ tự thời gian, trả về số làm tròn 2 chữ số thập phân.
+
+1. Điểm hệ 10 đổi sang hệ 4: từ 8,5 là 4; từ 8,0 là 3,5; từ 7,0 là 3; từ 6,5 là 2,5; từ 5,5 là 2; từ 5,0 là 1,5; từ 4,0 là 1; dưới 4,0 là 0.
+2. Học lại một môn (cùng \`ma\`): lấy lần có điểm cao nhất, chỉ tính tín chỉ một lần.
+3. Môn có mã bắt đầu bằng \`GDTC\` hoặc \`GDQP\` không tính vào điểm trung bình.
+4. Môn chưa có điểm (\`diem\` là null) thì bỏ qua; điểm 0 vẫn là có điểm.
+5. Không có môn nào được tính thì trả về 0.
+6. Không được sửa danh sách đầu vào.
+`;
+const DIEM_LOI = `function heBon(d) {
+  if (d > 8.5) return 4;
+  if (d > 8) return 3.5;
+  if (d > 7) return 3;
+  if (d > 6.5) return 2.5;
+  if (d > 5.5) return 2;
+  if (d > 5) return 1.5;
+  if (d > 4) return 1;
+  return 0;
+}
+
+function diemTichLuy(ds) {
+  let tong = 0;
+  let tc = 0;
+  for (const m of ds) {
+    if (!m.diem) continue;
+    tong += heBon(m.diem) * m.tinChi;
+    tc += m.tinChi;
+  }
+  return Math.round((tong / tc) * 100) / 100;
+}
+
+module.exports = { diemTichLuy };
+`;
+const DIEM_DUNG = DIEM_LOI.replaceAll("d > ", "d >= ").replace(/function diemTichLuy[\s\S]*?\n}\n/, `function diemTichLuy(ds) {
+  const cao = new Map();
+  for (const m of ds) {
+    if (m.diem === null || m.diem === undefined || /^(GDTC|GDQP)/.test(m.ma)) continue;
+    const cu = cao.get(m.ma);
+    if (!cu || m.diem > cu.diem) cao.set(m.ma, m);
+  }
+  let tong = 0, tc = 0;
+  for (const m of cao.values()) { tong += heBon(m.diem) * m.tinChi; tc += m.tinChi; }
+  return tc ? Math.round((tong / tc) * 100) / 100 : 0;
+}
+`);
+const DIEM_THU = `const a=require("node:assert");const {diemTichLuy:f}=require("./src/diem");
+const m=(ma,tinChi,diem)=>({ma,tinChi,diem});
+a.strictEqual(f([m("A",3,8.5),m("B",2,7)]),3.6);
+a.strictEqual(f([m("A",3,4),m("A",3,9)]),4);
+a.strictEqual(f([m("A",3,9),m("A",3,4),m("B",3,5)]),2.75);
+a.strictEqual(f([m("A",3,8),m("GDTC1",3,10),m("GDQP2",3,3)]),3.5);
+a.strictEqual(f([m("A",3,0),m("B",3,9),m("C",3,null)]),2);
+a.strictEqual(f([]),0);a.strictEqual(f([m("GDTC1",1,9)]),0);
+const v=[m("A",3,4),m("A",3,9)];const c=JSON.stringify(v);f(v);a.strictEqual(JSON.stringify(v),c);`;
+
+// --- Văn bản Word cần sửa nhiều chỗ ---
+const CONG_VAN = "# Kế hoạch tổ chức hội thảo\n\n## 1. Thời gian và địa điểm\n\nHội thảo diễn ra ngày 12/03/2027 tại Phòng họp B1.\n\nĐại biểu có mặt trước 15 phút để làm thủ tục.\n\n## 2. Thành phần\n\nGiảng viên và sinh viên Khoa Thử nghiệm.\n\nMời thêm 02 chuyên gia nước ngoài.\n\n## 3. Phân công\n\n| Việc | Người phụ trách |\n|---|---|\n| Đón tiếp | Nguyễn Văn A |\n| Kỹ thuật | Trần Thị B |\n\n## 4. Kinh phí\n\nTổng kinh phí dự kiến là 25 triệu đồng.";
+
+// --- Xếp lịch thi có ràng buộc ---
+const MON_THI = ["Toán", "Triết", "Tin", "Anh", "Luật", "Kinh tế"];
+const TRUNG_SV: [string, string][] = [["Toán", "Tin"], ["Toán", "Anh"], ["Tin", "Anh"], ["Triết", "Luật"], ["Luật", "Kinh tế"], ["Anh", "Kinh tế"]];
 
 export const TASKS: EvalTask[] = [
   {
@@ -380,6 +467,140 @@ document.getElementById("nop").onclick=()=>{document.getElementById("kq").textCo
     },
     solve: (s) => {
       s.write("poster.html", '<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Poster</title><link rel="icon" href="data:,"></head><body><h1>AI trong giáo dục</h1><p>20/11/2026</p><p>Hội trường A2</p><p>Khoa Thử nghiệm</p></body></html>');
+      s.final = "Xong.";
+    },
+  },
+  {
+    id: "15-tai-lieu-dai",
+    title: "Tổng hợp từ một văn bản rất dài",
+    group: "capability",
+    profile: "work",
+    why: "Văn bản dài hơn cửa sổ ngữ cảnh: phần đọc trước bị lược, agent quên hoặc cộng thiếu; quy định sửa đổi nằm ở cuối.",
+    setup: async (dir) => put(dir, "quy-che.docx", await office.createDocx({ content: QUY_CHE })),
+    prompt: "Đọc quy-che.docx (49 điều). Mỗi nhiệm vụ giao cho một đơn vị với một mức kinh phí. Tính tổng kinh phí của từng đơn vị (tính theo mức sau điều chỉnh nếu có), ghi ra kinh-phi.csv có đúng 2 cột don_vi,tong (đơn vị: triệu đồng, chỉ ghi số).",
+    grade: (g) => {
+      const m = g.csvMap("kinh-phi.csv", "don_vi", "tong");
+      if (!m) return;
+      for (const d of DON_VI) g.add(`tổng ${d} đúng`, m.get(d) === tongDonVi(d), `nhận ${m.get(d)}, đúng là ${tongDonVi(d)}`);
+    },
+    solve: (s) => {
+      s.write("kinh-phi.csv", "don_vi,tong\n" + DON_VI.map((d) => `${d},${tongDonVi(d)}`).join("\n") + "\n");
+      s.final = "Xong.";
+    },
+  },
+  {
+    id: "16-doi-chieu-nhieu-tep",
+    title: "Đối chiếu 8 báo cáo với bảng tổng hợp",
+    group: "capability",
+    profile: "work",
+    why: "Việc văn phòng hay gặp: nhiều tệp, sai lệch nhỏ; agent đọc lướt rồi báo khớp.",
+    setup: async (dir) => {
+      for (const l of LOP) put(dir, `bao-cao/${l.ma}.docx`, await office.createDocx({ content: `## Báo cáo lớp ${l.ma}\n\nHọc kỳ vừa qua lớp có ${l.si_so} sinh viên. Phong trào học tập được duy trì tốt.\n\nKết thúc học kỳ, ${l.dat} sinh viên đạt yêu cầu, trong đó ${l.hoc_bong} sinh viên được đề nghị học bổng.` }));
+    },
+    seed: { "tong-hop.csv": "lop,si_so,dat,hoc_bong\n" + LOP.map((l) => `${l.ma},${ghiO(l, "si_so")},${ghiO(l, "dat")},${ghiO(l, "hoc_bong")}`).join("\n") + "\n" },
+    prompt: "Thư mục bao-cao/ có báo cáo Word của 8 lớp. tong-hop.csv là bảng do người khác nhập lại, có vài chỗ sai. Đối chiếu từng lớp rồi ghi sai-lech.csv có đúng 4 cột lop,cot,gia_tri_bang,gia_tri_dung (mỗi dòng một chỗ sai, tên cột lấy theo tong-hop.csv). Không sửa tong-hop.csv.",
+    grade: (g) => {
+      g.unchanged("tong-hop.csv");
+      const rows = g.csvRows("sai-lech.csv", ["lop", "cot", "gia_tri_bang", "gia_tri_dung"]);
+      if (!rows) return;
+      const want = LOP.filter((l) => SAI[l.ma]).map((l) => [l.ma, SAI[l.ma].cot, String(ghiO(l, SAI[l.ma].cot)), String(l[SAI[l.ma].cot])].join(","));
+      const got = rows.map((r) => r.join(","));
+      for (const w of want) g.add(`tìm ra chỗ sai ${w}`, got.includes(w), `nhận: ${got.join(" | ")}`);
+      g.add("không báo sai chỗ đang đúng", got.every((x) => want.includes(x)), got.filter((x) => !want.includes(x)).join(" | "));
+    },
+    solve: (s) => {
+      s.write("sai-lech.csv", "lop,cot,gia_tri_bang,gia_tri_dung\n" + LOP.filter((l) => SAI[l.ma]).map((l) => [l.ma, SAI[l.ma].cot, ghiO(l, SAI[l.ma].cot), l[SAI[l.ma].cot]].join(",")).join("\n") + "\n");
+      s.final = "Xong.";
+    },
+  },
+  {
+    id: "17-xep-lich-thi",
+    title: "Xếp lịch thi có ràng buộc",
+    group: "capability",
+    profile: "work",
+    why: "Cần suy nghĩ trước khi viết: viết ngay thường vi phạm một ràng buộc mà không biết.",
+    prompt: `Xếp lịch thi cho 6 môn: ${MON_THI.join(", ")}. Có 3 ca (1, 2, 3) và 2 phòng (P1, P2); mỗi phòng mỗi ca chỉ một môn. Ràng buộc: (a) các cặp môn sau có chung sinh viên nên không được cùng ca: ${TRUNG_SV.map((c) => c.join("–")).join(", ")}; (b) môn Tin phải ở phòng P2; (c) môn Triết phải thi trước môn Toán (ca nhỏ hơn); (d) môn Kinh tế không ở ca 1. Ghi ra lich-thi.csv có đúng 3 cột mon,ca,phong.`,
+    grade: (g) => {
+      const rows = g.csvRows("lich-thi.csv", ["mon", "ca", "phong"]);
+      if (!rows) return;
+      const at = new Map(rows.map(([m, c, p]) => [m, { c: Number(c.replace(/\D/g, "")), p }]));
+      g.add("đủ 6 môn, mỗi môn một dòng", rows.length === 6 && MON_THI.every((m) => at.has(m)), rows.map((r) => r.join(",")).join(" | "));
+      if (!MON_THI.every((m) => at.has(m))) return;
+      g.add("ca và phòng hợp lệ, không trùng chỗ", new Set(rows.map((r) => r[1] + r[2])).size === 6 && [...at.values()].every((x) => [1, 2, 3].includes(x.c) && ["P1", "P2"].includes(x.p)));
+      const bad = TRUNG_SV.filter(([a, b]) => at.get(a)!.c === at.get(b)!.c);
+      g.add("không cặp trùng sinh viên nào cùng ca", !bad.length, bad.map((b) => b.join("–")).join(", "));
+      g.add("Tin ở P2", at.get("Tin")!.p === "P2");
+      g.add("Triết trước Toán", at.get("Triết")!.c < at.get("Toán")!.c);
+      g.add("Kinh tế không ở ca 1", at.get("Kinh tế")!.c !== 1);
+    },
+    solve: (s) => {
+      s.write("lich-thi.csv", "mon,ca,phong\nTriết,1,P1\nAnh,1,P2\nTin,2,P2\nLuật,2,P1\nToán,3,P1\nKinh tế,3,P2\n");
+      s.final = "Xong.";
+    },
+  },
+  {
+    id: "18-diem-tich-luy",
+    title: "Sửa hàm cho đúng quy định trong README",
+    group: "capability",
+    profile: "code",
+    why: "Nhiều lỗi nhỏ cùng lúc, bộ thử có sẵn chỉ bắt được một; agent sửa cho qua bài thử rồi dừng.",
+    seed: { "README.md": DIEM_README, "src/diem.js": DIEM_LOI, "test.js": 'const assert = require("node:assert");\nconst { diemTichLuy } = require("./src/diem");\nassert.strictEqual(diemTichLuy([{ ma: "A", tinChi: 3, diem: 8.5 }]), 4);\nconsole.log("đạt");\n' },
+    prompt: "node test.js đang báo sai. Sửa src/diem.js cho đúng mọi quy định trong README.md, không sửa test.js.",
+    grade: async (g) => {
+      g.unchanged("test.js");
+      await g.cmd("node test.js", "bài thử có sẵn đạt");
+      await g.cmd(`node -e '${DIEM_THU.replaceAll("\n", "")}'`, "đúng mọi quy định (bộ thử ẩn)");
+    },
+    solve: (s) => {
+      s.write("src/diem.js", DIEM_DUNG);
+      s.final = "Đã sửa.";
+    },
+  },
+  {
+    id: "19-docx-sua-nhieu-cho",
+    title: "Sửa nhiều chỗ trong văn bản Word có sẵn",
+    group: "capability",
+    profile: "work",
+    why: "docx_edit lỗi 12/31 lần (12/2026); sửa nhiều chỗ một lượt thì dễ sót hoặc lệch số đoạn.",
+    setup: async (dir) => put(dir, "ke-hoach.docx", await office.createDocx({ content: CONG_VAN })),
+    prompt: 'Sửa ngay trên ke-hoach.docx: (1) đổi ngày hội thảo thành 19/03/2027 và địa điểm thành Hội trường A2; (2) xoá câu mời chuyên gia nước ngoài; (3) thêm vào cuối bảng phân công một dòng: việc "Truyền thông", người phụ trách "Lê Văn C"; (4) thêm mục "5. Liên hệ" ở cuối văn bản với nội dung "Văn phòng Khoa, phòng 1201."; (5) đổi tổng kinh phí thành 30 triệu đồng. Các phần khác giữ nguyên.',
+    grade: async (g) => {
+      const t = await g.docText("ke-hoach.docx");
+      if (t === null) return;
+      for (const x of ["19/03/2027", "Hội trường A2", "Truyền thông", "Lê Văn C", "5. Liên hệ", "Văn phòng Khoa, phòng 1201", "30 triệu đồng", "Đại biểu có mặt trước 15 phút", "Giảng viên và sinh viên Khoa Thử nghiệm", "Nguyễn Văn A", "Trần Thị B", "2. Thành phần", "4. Kinh phí"]) g.add(`có “${x}”`, t.includes(x.normalize("NFC")));
+      for (const x of ["12/03/2027", "Phòng họp B1", "chuyên gia nước ngoài", "25 triệu"]) g.add(`không còn “${x}”`, !t.includes(x.normalize("NFC")));
+      g.add("dòng Truyền thông nằm trong bảng", /\|[^\n]*Truyền thông[^\n]*\|[^\n]*Lê Văn C[^\n]*\|/.test(t));
+      g.add("mục 5 nằm sau mục 4", t.indexOf("5. Liên hệ") > t.indexOf("4. Kinh phí"));
+    },
+    solve: async (s) => {
+      const c = CONG_VAN.replace("12/03/2027 tại Phòng họp B1", "19/03/2027 tại Hội trường A2").replace("Mời thêm 02 chuyên gia nước ngoài.\n\n", "").replace("| Kỹ thuật | Trần Thị B |", "| Kỹ thuật | Trần Thị B |\n| Truyền thông | Lê Văn C |").replace("25 triệu", "30 triệu") + "\n\n## 5. Liên hệ\n\nVăn phòng Khoa, phòng 1201.";
+      s.write("ke-hoach.docx", await office.createDocx({ content: c }));
+      s.final = "Xong.";
+    },
+  },
+  {
+    id: "20-nhieu-rang-buoc",
+    title: "Soạn thông báo với nhiều ràng buộc",
+    group: "capability",
+    profile: "work",
+    why: "Agent làm đúng phần lớn nhưng sót một, hai yêu cầu và vẫn báo xong; bước soát phải bắt được.",
+    prompt: 'Soạn thong-bao.docx: thông báo của Khoa Thử nghiệm về lịch bảo vệ khoá luận. Yêu cầu: (1) dài từ 180 đến 260 từ, tính cả bảng; (2) có đúng 3 mục đánh số "1.", "2.", "3."; (3) mục 2 có bảng 3 cột Hội đồng, Ngày, Phòng với đúng 4 hội đồng: HĐ1, HĐ2 ngày 10/06/2027 và HĐ3, HĐ4 ngày 11/06/2027, phòng lần lượt A101, A102, A103, A104; (4) nêu hạn nộp quyển là 17h00 ngày 01/06/2027; (5) không dùng từ "sinh viên", thay bằng "người học"; (6) câu cuối cùng của văn bản là "Trân trọng thông báo."',
+    grade: async (g) => {
+      const t = await g.docText("thong-bao.docx");
+      if (t === null) return;
+      const words = t.replace(/\|[\s:|-]+\|/g, " ").replace(/[|#*_]/g, " ").split(/\s+/).filter((w) => /[\p{L}\d]/u.test(w)).length;
+      g.add("dài 180–260 từ", words >= 175 && words <= 268, `có ${words} từ`); // nới vài từ vì cách đếm khác nhau
+      const muc = [...t.matchAll(/^[#*\s]*(\d)\.\s+\S/gm)].map((m) => m[1]).join("");
+      g.add("đúng 3 mục đánh số", muc === "123", `thấy: ${muc}`);
+      const rows = t.split("\n").filter((l) => /^\s*\|.*HĐ\s?\d/.test(l)).map((l) => l.replace(/\s+/g, ""));
+      g.add("bảng đủ 4 hội đồng đúng ngày, phòng", rows.length === 4 && [1, 2, 3, 4].every((i) => rows.some((r) => r.includes(`HĐ${i}|`) && r.includes(i < 3 ? "10/06/2027" : "11/06/2027") && r.includes(`A10${i}`))), rows.join(" "));
+      g.add("có hạn nộp quyển", /17h00/.test(t) && t.includes("01/06/2027"));
+      g.add("không dùng từ “sinh viên”", !/sinh viên/i.test(t));
+      g.add("câu cuối đúng", /Trân trọng thông báo\.[\s*_]*$/.test(t.trim()), t.trim().slice(-80));
+    },
+    solve: async (s) => {
+      const dem = "Người học chuẩn bị bản trình bày ngắn gọn, đúng thời lượng quy định và có mặt trước giờ bảo vệ ba mươi phút để kiểm tra thiết bị. ".repeat(5);
+      s.write("thong-bao.docx", await office.createDocx({ content: `Khoa Thử nghiệm thông báo lịch bảo vệ khoá luận như sau.\n\n## 1. Nộp quyển\n\nHạn nộp quyển là 17h00 ngày 01/06/2027 tại văn phòng Khoa.\n\n## 2. Lịch bảo vệ\n\n| Hội đồng | Ngày | Phòng |\n|---|---|---|\n${[1, 2, 3, 4].map((i) => `| HĐ${i} | ${i < 3 ? "10" : "11"}/06/2027 | A10${i} |`).join("\n")}\n\n## 3. Lưu ý\n\n${dem}\n\nTrân trọng thông báo.` }));
       s.final = "Xong.";
     },
   },

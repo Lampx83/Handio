@@ -137,7 +137,8 @@ export class Grader {
     if (!s) return false;
     const before = this.ok;
     const t = nfc(s.map((x) => x.text).join("\n"));
-    for (const x of o.includes ?? []) this.add(`${p} có “${x}”`, t.includes(nfc(x)));
+    const low = t.toLowerCase(); // tiêu đề văn bản hành chính hay viết HOA: vẫn là đúng
+    for (const x of o.includes ?? []) this.add(`${p} có “${x}”`, low.includes(nfc(x).toLowerCase()));
     if (o.minWords) {
       const n = t.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length;
       this.add(`${p} từ ${o.minWords} từ trở lên`, n >= o.minWords, `có ${n} từ`);
@@ -147,6 +148,20 @@ export class Grader {
       this.add(`${p} có bảng`, n >= o.minTables, `có ${n} bảng`);
     }
     return before && this.ok;
+  }
+  /** Toàn bộ chữ của văn bản Word (bảng dạng |…|), hoặc null nếu không mở được. */
+  async docText(p: string): Promise<string | null> {
+    const s = await this.officeText(p, ".docx");
+    return s ? nfc(s.map((x) => x.text).join("\n")) : null;
+  }
+  /** Các dòng CSV theo đúng thứ tự cột yêu cầu. */
+  csvRows(p: string, cols: string[]): string[][] | null {
+    const b = this.bytes(p);
+    if (!b) return this.add(`có tệp ${p}`, false, "không có tệp"), null;
+    const lines = nfc(new TextDecoder().decode(b)).replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim()).map((l) => l.split(",").map((c) => c.trim().replace(/^"|"$/g, "")));
+    const at = cols.map((c) => (lines[0] ?? []).indexOf(c));
+    if (!this.add(`${p} có đúng các cột ${cols.join(", ")}`, at.every((i) => i >= 0) && lines[0].length === cols.length, `tiêu đề: ${(lines[0] ?? []).join(", ")}`)) return null;
+    return lines.slice(1).map((r) => at.map((i) => r[i] ?? ""));
   }
   /** Bảng tính Excel qua exceljs: trả về trang tính đầu tiên. */
   async xlsxSheet(p: string): Promise<ExcelJS.Worksheet | null> {
