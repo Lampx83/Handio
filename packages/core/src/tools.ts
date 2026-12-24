@@ -251,12 +251,21 @@ const officeReaders = new WeakMap<object, OfficeReader>();
 export const registerOfficeReader = (env: object, r: OfficeReader): void => void officeReaders.set(env, r);
 const OFFICE_RE = /\.(docx|xlsx|xlsm|pptx|pdf)$/i;
 /** Dòng dài: hiện đoạn quanh chỗ khớp, không phải 200 ký tự đầu (chỗ khớp có thể nằm cuối đoạn văn). */
-const around = (line: string, at: number, len: number): string => {
+const around = (line: string, at: number, len: number, rx: RegExp): string => {
   const t = line.trim();
   if (t.length <= 200) return t;
+  // cùng đoạn còn chỗ khớp nữa: mở cửa sổ tới chỗ khớp cuối (tối đa 600 ký tự), xa hơn thì báo còn bao nhiêu
+  let more = 0;
+  const g = new RegExp(rx.source, rx.flags.replace("g", "") + "g");
+  g.lastIndex = at + Math.max(1, len);
+  for (let m = g.exec(line), n = 0; m && n < 50; m = g.exec(line), n++) {
+    if (m.index + m[0].length - at <= 600) len = Math.max(len, m.index + m[0].length - at);
+    else more++;
+    if (!m[0]) g.lastIndex++;
+  }
   const from = Math.max(0, at - 50);
-  const to = Math.min(line.length, from + 300, Math.max(from + 160, at + len + 50));
-  return (from > 0 ? "…" : "") + line.slice(from, to).trim() + (to < line.length ? "…" : "");
+  const to = Math.min(line.length, from + 700, Math.max(from + 160, at + len + 50));
+  return (from > 0 ? "…" : "") + line.slice(from, to).trim() + (to < line.length ? "…" : "") + (more ? ` (đoạn này còn ${more} chỗ khớp nữa)` : "");
 };
 
 export async function readText(ctx: ToolContext, p: string): Promise<string> {
@@ -572,7 +581,7 @@ export function builtinTools(env: Env): Tool[] {
         const hit = (f: string, loc: string | number, line: string): boolean => {
           const m = rx.exec(line);
           if (!m || skip-- > 0) return false;
-          const row = `${relPath(ctx, f)}:${loc}:${around(line, m.index, m[0].length)}`;
+          const row = `${relPath(ctx, f)}:${loc}:${around(line, m.index, m[0].length, rx)}`;
           if (out.length >= max || (out.length && size + row.length > (ctx.maxOut ?? Infinity) - 200)) return true;
           size += row.length + 1;
           out.push(row);

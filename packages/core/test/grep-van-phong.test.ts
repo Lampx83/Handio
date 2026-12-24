@@ -32,6 +32,12 @@ describe("grep trong tệp Word/Excel/PowerPoint/PDF", () => {
     }
     expect(seen).toEqual(Array.from({ length: 130 }, (_, i) => String(i + 20)));
   });
+  it("một đoạn có nhiều chỗ khớp: hiện đủ cả", async () => {
+    const { run } = await mk();
+    await run("create_docx", { path: "dc.docx", content: "Đệm ".repeat(60) + [7, 23, 41].map((n) => `Kinh phí của nhiệm vụ số ${n} được điều chỉnh thành ${n * 2} triệu đồng, thay cho mức đã nêu.`).join(" ") });
+    const out = await run("grep", { pattern: "điều chỉnh thành", path: "dc.docx" });
+    for (const n of [14, 46, 82]) expect(out).toContain(`${n} triệu`);
+  });
   it("tìm cả thư mục gồm Excel và tệp chữ", async () => {
     const out = await (await mk()).run("grep", { pattern: "kinh phí (7|99) triệu" });
     expect(out).toMatch(/b\.xlsx:KP!/);

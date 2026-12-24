@@ -21,7 +21,7 @@ export interface ThinkInput {
   redo: boolean;
   /** Độ dài yêu cầu (ký tự). */
   chars: number;
-  /** Hai thao tác gần nhất đều lỗi. */
+  /** Hai thao tác gần nhất đều lỗi, hoặc đang làm lại y nguyên một thao tác. */
   failing: boolean;
   /** Vừa bị nhắc sửa kết quả (người soát, tệp thiếu). */
   fixing: boolean;

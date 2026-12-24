@@ -1639,7 +1639,9 @@ export class Agent {
           this.repeatKey = key;
           let result = await this.execute(c);
           if (this.repeatN >= 3) result += `\n[Cảnh báo] Bạn đã gọi cùng công cụ với cùng tham số ${this.repeatN} lần liên tiếp mà không tiến triển. Hãy đổi cách tiếp cận, hoặc dừng lại và báo cáo người dùng.`;
-          result += this.watch(c.name, key, result);
+          const again = this.watch(c.name, key, result);
+          result += again;
+          if (again || this.repeatN === 2 || this.repeatN === 4) this.stuck = true; // làm lại y nguyên: bước kế phải nghĩ khác đi
           this.messages.push({ role: "tool", tool_call_id: c.id, content: result });
           this.dedupeReads(c);
         }
@@ -1791,6 +1793,7 @@ export class Agent {
   private thought = false;
   /** Số thao tác lỗi liên tiếp, tính cả chương trình chạy hỏng (khác `mistakes`: chỉ đếm lỗi do gọi sai). */
   private failsInRow = 0;
+  private stuck = false;
 
   /** Số lần mô hình bị ngắt vì lặp một đoạn văn trong lượt này. */
   private repeats = 0;
@@ -1825,11 +1828,11 @@ export class Agent {
     const settings = s.o.getSettings();
     const notify = (text: string) => s.emit({ type: "notice", level: "warn", text });
     const auto = this.depth === 0 && !noTools && settings.autoThink !== false && !this.skipThink;
-    let budget = thinkBudget({ forced: !!settings.thinking || (this.depth === 0 && s.ultrathink), auto, first: this.firstCall, ...this.task, failing: this.failsInRow >= 2, fixing: this.fixing, used: this.autoThinks });
+    let budget = thinkBudget({ forced: !!settings.thinking || (this.depth === 0 && s.ultrathink), auto, first: this.firstCall, ...this.task, failing: this.failsInRow >= 2 || this.stuck, fixing: this.fixing, used: this.autoThinks });
     if (budget === THINK_AUTO && this.outputBudget(system, tools) < 4096) budget = 0; // gần hết chỗ: để dành cho câu trả lời
     const think = budget > 0;
     if (think && budget === THINK_AUTO) this.autoThinks++;
-    this.firstCall = this.fixing = this.skipThink = false;
+    this.firstCall = this.fixing = this.skipThink = this.stuck = false;
     this.thought = think && budget === THINK_AUTO;
     if (think) this.failsInRow = 0;
     let resp: ChatResult | null = null;

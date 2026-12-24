@@ -66,6 +66,12 @@ describe("trong phiên", () => {
     await c.send("xem x1");
     expect(llm.calls.map((k) => !!k.opts.thinking)).toEqual([false, false, true]);
   });
+  it("làm lại y nguyên một thao tác thì nghĩ kỹ ở bước kế", async () => {
+    const same = { calls: [{ name: "list_dir", args: {} }] };
+    const { c, llm } = await makeController([same, same, { text: "xong" }]);
+    await c.send("xem thư mục");
+    expect(llm.calls.map((k) => !!k.opts.thinking)).toEqual([false, false, true]);
+  });
   it("/effort low tắt hẳn, /effort auto bật lại", async () => {
     const { c, llm } = await makeController([{ text: "a" }]);
     await c.send("/effort low");
