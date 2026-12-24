@@ -76,6 +76,8 @@ jobs:
           tar -C apps/web/dist -czf stage/web.tar.gz .
           # trang nhật ký thay đổi công khai (/agent/guide/changelog.html) dựng LẠI từ CHANGELOG.md mỗi lần triển khai (bản commit sẵn bị cũ)
           node scripts/version.mjs changelog-html stage/guide-public/changelog.html
+          # bản Noel của trang giới thiệu; nginx chỉ dùng từ 15/12 đến 1/1
+          node deploy/web-extra/landing-noel.mjs stage/guide-public
           # Mã công khai chỉ có dấu giữ chỗ @@SITE_…@@; giá trị thật của nơi triển khai nằm ở secret SITE_CONF (docs/PUBLIC.md).
           # Thiếu biến thì dừng TẠI ĐÂY, trước khi gửi gì lên máy chủ.
           node deploy/render-site.mjs stage --mask     # che từng giá trị (IP…) trong mọi nhật ký sau đó

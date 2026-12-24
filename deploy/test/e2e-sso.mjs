@@ -59,6 +59,8 @@ try {
   fs.mkdirSync(path.join(t, "dl/latest"));
   fs.symlinkSync("../NEU-Agent-1.0.0-win-x64.exe", path.join(t, "dl/latest/NEU-Agent-win-x64.exe"));
   fs.writeFileSync(path.join(t, "guide/index.html"), "<html>NEU-GUIDE-PUBLIC</html>");
+  fs.mkdirSync(path.join(t, "guide/noel"), { recursive: true });
+  fs.writeFileSync(path.join(t, "guide/noel/index.html"), "<html>NEU-GUIDE-PUBLIC BAN-NOEL</html>");
   fs.writeFileSync(path.join(t, "guide/changelog.html"), "<html>NEU-CHANGELOG-PUBLIC</html>");
   fs.writeFileSync(path.join(t, "guide/help.html"), "<html>NEU-HELP-PUBLIC</html>");
   // gateway giả: trả lại những gì nó nhận được
@@ -119,6 +121,8 @@ try {
 
   const r1 = await req("/agent/");
   check("chưa đăng nhập: /agent/ hiện trang giới thiệu (200, có nút đăng nhập, không lộ giao diện)", r1.status === 200 && /NEU-GUIDE-PUBLIC/.test(r1.body) && !/NEU-AGENT-APP/.test(r1.body), String(r1.status));
+  const day = new Date().toISOString().slice(5, 10), noel = day >= "12-15" || day === "01-01";   // nginx trong container chạy giờ UTC
+  check(`trang giới thiệu ngày ${day}: ${noel ? "bản Noel" : "bản thường"}, vẫn cấm script`, /BAN-NOEL/.test(r1.body) === noel && /default-src 'none'/.test(String(r1.headers["content-security-policy"])), r1.body.slice(0, 80));
   check("trang giới thiệu ở /agent/ không bị lưu đệm và có CSP chặt", /no-store/.test(r1.headers["cache-control"] ?? "") && /default-src 'none'/.test(r1.headers["content-security-policy"] ?? ""));
   const r1b = await req("/agent/index.html");
   check("chưa đăng nhập: tệp khác của ứng dụng (/agent/index.html) vẫn chuyển tới đăng nhập (302)", r1b.status === 302 && r1b.headers.location.startsWith("/agent/oauth2/sign_in"), r1b.headers.location);

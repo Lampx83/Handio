@@ -61,13 +61,26 @@ window.LE_HOI_RIENG = function (L) {
     [[15, 0], [0, 15], [-15, 0], [0, -15]].forEach(function (p) { g.quadraticCurveTo(0, 0, p[0], p[1]); });
     g.fill();
   }
+  /* Áo đỏ Noel: chỉ đổi biến màu, chỉ ở màn hình bắt đầu; vào cuộc trò chuyện là về xanh NEU. */
+  function aoDo() {
+    var man = ":has(.panel:not([hidden]) .welcome)", sang = ":root" + man, toi = ":root[data-theme=\"dark\"]" + man, may = ":root:not([data-theme=\"light\"])" + man;
+    var mauToi = "{--bg:#140e10;--accent:#f58a8a;--accent-hover:#ffa3a1;--accent-fg:#2a0a0d;--accent-soft:#3a1a1f;--err:#ffb066;--err-soft:#35220f;--mode-bypass:#ffb066}";
+    return sang + "{--bg:#fbf7f5;--accent:#b3202c;--accent-hover:#8a1620;--accent-fg:#ffffff;--accent-soft:#fdeeee;--err:#8a4300;--err-soft:#fff0df;--mode-bypass:#8a4300}" +
+      sang + " .topbar{background:#8f1824;border-color:#741019}" +
+      // chỉ đổi trên nút và tab của thanh đầu trang, bảng chọn thả xuống giữ màu thường
+      sang + " .topbar :is(.brand,.tabs,.iconbtn,.btn){--text:#ffffff;--muted:#ffdcd9;--raise:#b3202c;--panel:#8f1824;--panel2:#741019;--border:#ad4650;--border-strong:#d07a80;--hover:rgb(255 255 255/.12);--accent:#ffd66b;--accent-fg:#4a0d15;--accent-soft:#6b0f18}" +
+      toi + mauToi + toi + " .topbar{background:#5c0f19}" +
+      "@media (prefers-color-scheme:dark){" + may + mauToi + may + " .topbar{background:#5c0f19}}";
+  }
   return {
     chung: { garland: false },   // năm dịp kia dùng hình mặc định, không treo dải ngang
     noel: {
       nut: ["Thả tia sáng", "Drop sparkles"], orn: false, scene: scene,
+      trang: aoDo(), logo: ".topbar .brand-mark", tuyet: { o: "dau", vao: ".topbar", hat: 24, h: 10, hNho: 8 },
       lop: [{ kieu: "gan", vao: ".welcome .brand-mark", w: 300, wNho: 300, h: 112, ax: 0.5, ay: 0.5, bx: 0.34, by: 0.5, mo: true, lop: "xe", svg: sleigh }],
-      css: ".xe .t0,.xe .t1,.xe .t2{animation:nhay 1.5s ease-in-out infinite}.xe .t1{animation-delay:-.5s}.xe .t2{animation-delay:-1s}@keyframes nhay{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}",
-      fall: { draw: spark, size: [8, 15], spin: 0.8 }, colors: ["#ffd15c", "#8dbbff", "#ffffff"],
+      // quả châu mặc định chỉ là dự phòng khi xe trượt không hiện được: chờ 3 giây kể từ lúc màn hình bắt đầu mở, khỏi nháy
+      css: ".o{animation:cho 3s steps(1)!important}@keyframes cho{0%,100%{visibility:hidden}}.xe .t0,.xe .t1,.xe .t2{animation:nhay 1.5s ease-in-out infinite}.xe .t1{animation-delay:-.5s}.xe .t2{animation-delay:-1s}@keyframes nhay{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}",
+      fall: { draw: spark, size: [8, 15], spin: 0.8 }, colors: ["#ffd15c", "#ff9a93", "#ffffff"],
       card: ["#0f2a5e", "#cfdef8"], nutMau: ["#ffd15c", "#0f2a5e"],
       vi: { h: "Giáng sinh an lành", p: "Cảm ơn bạn đã làm việc cùng NEU Agent. Chúc bạn kỳ nghỉ ấm áp, việc cuối năm nhẹ tay." },
       en: { h: "Merry Christmas", p: "Thank you for working with NEU Agent. Have a warm holiday and a light end-of-year to-do list." }

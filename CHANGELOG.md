@@ -10,7 +10,7 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 - **Soát lại độc lập trước khi báo xong**: kết quả được đối chiếu với yêu cầu gốc bằng một lượt riêng; thiếu mục, sai số, sót ràng buộc thì agent sửa rồi mới báo.
 - **Tab Work: tính trên bảng bằng công cụ**: tổng, trung bình, đếm, nhỏ nhất, lớn nhất theo nhóm và điều kiện từ tệp CSV hoặc Excel, không còn cộng nhẩm.
 - **Tìm được bên trong Word, Excel, PowerPoint, PDF** bằng cùng công cụ tìm kiếm, gom một lần mọi đoạn cần tìm của tài liệu dài.
-- **Trang trí ngày lễ (bản web)**: dịp Noel, Tết, 8/3, 2/9, Trung thu và 20/11, màn hình bắt đầu có trang trí và một thiệp chúc. Noel này chữ N ngồi xe trượt, bấm vào để mở thiệp. Vào cuộc trò chuyện là tự ẩn; không thích thì bấm **Tắt trang trí** trên thiệp.
+- **Trang trí ngày lễ (bản web)**: dịp Noel, Tết, 8/3, 2/9, Trung thu và 20/11, màn hình bắt đầu có trang trí và một thiệp chúc. Noel này màn hình bắt đầu khoác áo đỏ, có chút tuyết ở thanh trên; chữ N ngồi xe trượt, bấm vào để mở thiệp. Trang giới thiệu cũng khoác áo đỏ tới hết 1/1. Vào cuộc trò chuyện là tự ẩn; không thích thì bấm **Tắt trang trí** trên thiệp.
 
 ### Thay đổi
 - **Cửa sổ ngữ cảnh theo máy chủ**: máy chủ cho dài hơn thì agent nhớ được nhiều hơn trong một cuộc trò chuyện, không cần chỉnh Cài đặt.
