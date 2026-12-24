@@ -1252,7 +1252,9 @@ export class Agent {
       have.add(basename(f).normalize("NFC").toLowerCase());
       if (++n > 5000) return null; // dự án quá lớn: không đủ căn cứ để nói "không có"
     }
-    const missing = names.filter((x) => !have.has(basename(x).normalize("NFC").toLowerCase()));
+    // "Ghi chú tháng 5.md" bị tách thành "5.md": có tệp thật kết thúc bằng " 5.md" là được
+    const isThere = (x: string) => have.has(x) || [...have].some((h) => h.endsWith(" " + x));
+    const missing = names.filter((x) => !isThere(basename(x).normalize("NFC").toLowerCase()));
     if (!missing.length) return null;
     this.filesChecked = true;
     const wrote = (await this.turnFiles()).map((p) => relPath(s.ctx, p));
@@ -1261,20 +1263,28 @@ export class Agent {
   }
 
   private reviewed = false;
+  /** Yêu cầu của lượt này (gồm lời nhắn gửi giữa lượt) và hai lượt trước: giữ riêng vì hội thoại có thể bị tóm tắt giữa chừng. */
+  private asks: string[] = [];
+  private before: string[] = [];
   /** Một lần gọi riêng đối chiếu yêu cầu gốc với nội dung thật của tệp. Trả lời nhắc sửa, hoặc null (đạt, đã tắt, hoặc người soát hỏng). */
   private async independentReview(report: string, signal?: AbortSignal): Promise<string | null> {
     const s = this.s;
     if (this.reviewed || s.o.getSettings().review === false || this.tokNudged || !s.turnLog.lastEdit || this.task.chars < 40) return null;
     this.reviewed = true;
     const files: { path: string; text: string }[] = [];
-    for (const p of (await this.turnFiles()).slice(0, 6)) {
+    const omitted: string[] = [];
+    for (const p of await this.turnFiles()) {
+      const seen = files.length;
       try {
+        if (seen >= 6) continue;
         const bytes = await s.o.env.readBytes(p);
         if (bytes.length > 5_000_000) continue;
-        if (isOfficeFile(p)) files.push({ path: relPath(s.ctx, p), text: formatSections(await readDocumentSections(bytes, extOf(p)), 0, 40_000) });
+        if (isOfficeFile(p)) files.push({ path: relPath(s.ctx, p), text: formatSections(await readDocumentSections(bytes, extOf(p)), 0, 1_000_000) }); // reviewPrompt tự cắt; số đo phải đếm trên cả tệp
         else if (!bytes.subarray(0, 8000).includes(0)) files.push({ path: relPath(s.ctx, p), text: new TextDecoder().decode(bytes) });
       } catch {
         /* tệp không đọc được: bỏ qua */
+      } finally {
+        if (files.length === seen) omitted.push(relPath(s.ctx, p));
       }
     }
     if (!files.length) return null;
@@ -1294,19 +1304,27 @@ export class Agent {
       }
       return made.has(path) ? [] : [{ name: `${c.name} ${path}`.trim(), text: m.content }];
     }).slice(-8);
-    const requests = this.messages.filter((m) => m.role === "user" && s.isTurnStart(m)).map((m) => m.content ?? "").slice(-3);
+    const requests = [...this.before, this.asks.join("\n\n[Người dùng nhắn thêm khi đang làm; mâu thuẫn với ý trên thì theo ý này]\n")];
     s.emit({ type: "notice", level: "info", text: "Đang soát lại kết quả so với yêu cầu…" });
     let problems: string[];
+    // người soát là bước phụ: máy chủ bận thì bỏ qua, không bắt người dùng chờ kết quả đã làm xong
+    const stop = new AbortController();
+    const onStop = () => stop.abort();
+    signal?.addEventListener("abort", onStop);
+    const timer = setTimeout(onStop, 90_000);
     try {
       const maxChars = Math.floor(Math.min(48_000, (s.ctxLimit() - 4000) * s.deltaCharsPerToken * 0.7));
-      const r = await s.o.llm.chat(reviewPrompt({ requests, files, sources, report }, maxChars), { maxTokens: 1024 + THINK_AUTO, temperature: 0.1, thinking: true, thinkingBudget: THINK_AUTO, signal, retries: 1 });
+      const r = await s.o.llm.chat(reviewPrompt({ requests, files, sources, report, omitted }, maxChars), { maxTokens: 1024 + THINK_AUTO, temperature: 0.1, thinking: true, thinkingBudget: THINK_AUTO, signal: stop.signal, retries: 0, serverRetries: 0 });
       s.promptTokens += r.usage.prompt_tokens ?? 0;
       s.completionTokens += r.usage.completion_tokens ?? 0;
       s.cachedTokens += r.usage.prompt_tokens_details?.cached_tokens ?? 0;
       problems = parseReview(r.content);
     } catch (e) {
-      if (signal?.aborted || (e instanceof LlmError && e.kind === "abort")) throw new LlmError("Đã dừng.", 0, "abort");
+      if (signal?.aborted) throw new LlmError("Đã dừng.", 0, "abort");
       return null;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onStop);
     }
     if (!problems.length) return null;
     s.emit({ type: "notice", level: "info", text: `Soát lại thấy ${problems.length} điểm cần xem, đang xử lý…` });
@@ -1488,6 +1506,8 @@ export class Agent {
       }
     }
     const userMsg: ChatMessage = { role: "user", content: userText };
+    this.before = this.messages.filter((m) => m.role === "user" && s.isTurnStart(m)).map((m) => m.content ?? "").slice(-2);
+    this.asks = [userText];
     this.messages.push(userMsg);
     if (this.depth === 0) s.beginTurn(userMsg);
     let stopRetries = 0;
@@ -1526,7 +1546,7 @@ export class Agent {
     try {
       for (let step = 0; step < maxSteps; step++) {
         if (signal?.aborted) throw new LlmError("Đã dừng.", 0, "abort");
-        if (this.depth === 0) for (const q of s.queue.splice(0)) this.messages.push({ role: "user", content: "[Tin nhắn mới của người dùng, gửi khi bạn đang làm việc. Hãy tính đến nó ngay từ bước này]\n" + q });
+        if (this.depth === 0) for (const q of s.queue.splice(0)) this.asks.push(q), this.messages.push({ role: "user", content: "[Tin nhắn mới của người dùng, gửi khi bạn đang làm việc. Hãy tính đến nó ngay từ bước này]\n" + q });
         if (maxSteps >= 10 && maxSteps - step === Math.max(3, Math.floor(maxSteps * 0.15))) this.messages.push({ role: "user", content: `[Hệ thống] Chỉ còn ${maxSteps - step} bước trong lượt này. Hãy ưu tiên hoàn thành phần quan trọng nhất, rồi tóm tắt: đã làm gì và còn thiếu gì.` });
         // chống "quên việc chính": sa vào sửa một lỗi phụ nhiều bước thì mô hình mất mục tiêu ban đầu (người dùng phản ánh). Nhắc lại ĐÚNG câu giao việc
         // + danh sách việc cần làm: định kỳ mỗi 8 bước, hoặc sớm hơn khi các lệnh gần nhất liên tiếp lỗi.
@@ -1580,13 +1600,13 @@ export class Agent {
             if (fb.startsWith("Người dùng chưa duyệt")) continue;
           }
           if (this.depth === 0 && s.queue.length) continue; // người dùng vừa nhắn thêm: trả lời luôn trong lượt này
-          if (resp.finish === "length" && this.depth === 0 && !this.cutNudged && s.turnLog.lastEdit === 0 && (namedFiles(userText).length > 0 || /(?<![\p{L}])(tệp|tập tin|file|word|excel|powerpoint|slide|poster|trang web|website)(?![\p{L}])/iu.test(userText)) && !signal?.aborted) {
+          if (resp.finish === "length" && this.depth === 0 && !this.cutNudged && s.turnLog.lastEdit === 0 && (namedFiles(userText).length > 0 || /(?<![\p{L}])(tệp|tập tin|file|word|excel|powerpoint|slide|poster|trang web|website)(?![\p{L}])/iu.test(userText)) && this.task.kind !== "explain" && !signal?.aborted) {
             // nghĩ thành lời đến hết độ dài mà chưa làm gì: giữ phần đầu và cuối của nháp, cho suy luận riêng rồi bắt tay làm
             this.cutNudged = true;
             this.fixing = true;
             msg.content = resp.content.slice(0, 1200) + "\n… (đã lược phần nháp)\n" + resp.content.slice(-400);
             s.emit({ type: "notice", level: "info", text: "Agent nghĩ quá dài mà chưa làm, đang làm lại gọn hơn…" });
-            this.messages.push({ role: "user", content: "[Hệ thống] Câu trả lời đã hết độ dài mà việc chưa xong. Đừng viết quá trình thử hay suy luận ra câu trả lời. Chốt phương án, rồi gọi công cụ để tạo hoặc sửa tệp ngay (việc dài thì chia từng phần); xong mới báo cáo ngắn." });
+            this.messages.push({ role: "user", content: "[Hệ thống] Câu trả lời đã hết độ dài mà việc chưa xong. Đừng viết quá trình thử hay suy luận ra câu trả lời. Chốt phương án, rồi nếu việc cần tệp thì gọi công cụ để tạo hoặc sửa ngay (việc dài thì chia từng phần); xong mới báo cáo ngắn." });
             continue;
           }
           if (resp.finish === "length") s.emit({ type: "notice", level: "warn", text: "Câu trả lời bị cắt do hết độ dài tối đa." });

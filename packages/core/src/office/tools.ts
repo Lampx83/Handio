@@ -203,12 +203,15 @@ async function readOffice(ctx: ToolContext, a: any): Promise<string> {
   const st = await ctx.env.stat(abs);
   if (st) ctx.readFiles.set(abs, st.mtimeMs);
   let offset = Math.max(0, Math.floor(Number(a.offset) || 0));
-  const para = Math.floor(Number(a.para) || 0);
+  // read_file gọi với `line`: Word thì là số đoạn ¶; số lớn hơn số đoạn, hay loại tệp khác, thì là vị trí ký tự mà lời nhắc "đọc tiếp" đưa ra
+  const line = Math.floor(Number(a.line) || 0);
+  const para = Math.floor(Number(a.para) || 0) || line;
   if (para > 1 && /^(Word|Văn bản)$/.test(r.kind)) {
     const at = paragraphOffset(r, para);
-    if (at < 0) throw new ToolError(`${a.path} không có đoạn ¶${para}: tài liệu có ${-at - 1} đoạn.`, "bad_args");
-    offset = at;
-  }
+    if (at < 0 && line) offset = line;
+    else if (at < 0) throw new ToolError(`${a.path} không có đoạn ¶${para}: tài liệu có ${-at - 1} đoạn.`, "bad_args");
+    else offset = at;
+  } else if (line > 1) offset = line;
   const out = formatSections(r, offset, Math.max(1000, Math.min(Math.floor(Number(a.max_chars) || Infinity), (ctx.maxOut ?? 12600) - 600)), true);
   return out + (await piiNote(bytes, extOf(abs)));
 }

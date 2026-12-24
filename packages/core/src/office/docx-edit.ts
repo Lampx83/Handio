@@ -1,5 +1,5 @@
 import { colorHex } from "./colors";
-import { decodeXml, encodeXml, loadZip, paragraphText } from "./docx-read";
+import { cellText, decodeXml, encodeXml, loadZip, paragraphText } from "./docx-read";
 
 /**
  * Sửa tài liệu Word CÓ SẴN theo từng đoạn (số đoạn ¶N lấy từ read_document): thay chữ cả đoạn, xoá, chèn đoạn/bảng, định dạng
@@ -109,7 +109,11 @@ function mdMark(line: string): { text: string; style?: "heading1" | "heading2" |
   return b ? { text: b[1], style: "bullet" } : { text: line };
 }
 /** Các hàng của một bảng Markdown (bỏ dòng kẻ |---|). */
-const mdRows = (text: string): string[][] => text.split("\n").filter((l) => /\|/.test(l) && !/^[\s|:-]+$/.test(l)).map((l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim()));
+const mdRows = (text: string): string[][] =>
+  text
+    .split("\n")
+    .filter((l) => /\|/.test(l) && !/^[\s|:-]+$/.test(l))
+    .map((l) => l.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|")));
 const para = (text: string, pPr: string, rPr: string): string => `<w:p>${pPr}${text ? run(text, rPr) : ""}</w:p>`;
 
 function withChild(xml: string, tag: "pPr" | "rPr", child: string, key: string): string {
@@ -195,7 +199,9 @@ function tableXml(lines: string[], accent: string): string {
 function setCell(cell: string, text: string): string {
   const p0 = /<w:p\b[\s\S]*?<\/w:p>/.exec(cell)?.[0] ?? "<w:p></w:p>";
   const tcPr = /<w:tcPr>[\s\S]*?<\/w:tcPr>/.exec(cell)?.[0] ?? "";
-  return `${/^<w:tc[^>]*>/.exec(cell)![0]}${tcPr}${para(text, pPrOf(p0), firstRPr(p0))}</w:tc>`;
+  // ô nhiều đoạn: read_document in các đoạn cách nhau " / ", viết lại thì tách ra như cũ
+  const parts = (cell.match(/<w:p[\s>]/g)?.length ?? 0) > 1 ? text.split(" / ") : [text];
+  return `${/^<w:tc[^>]*>/.exec(cell)![0]}${tcPr}${parts.map((t) => para(t, pPrOf(p0), firstRPr(p0))).join("")}</w:tc>`;
 }
 /** Hàng mới cùng định dạng với hàng mẫu (không nhân bản dấu "hàng tiêu đề"). */
 function cloneRow(rowXml: string, vals: string[]): string {
@@ -203,6 +209,7 @@ function cloneRow(rowXml: string, vals: string[]): string {
   return rowXml.replace(CELL_RE, (cell) => setCell(cell, String(vals[k++] ?? ""))).replace(/<w:trPr>\s*<w:tblHeader\s*\/>\s*<\/w:trPr>/, "");
 }
 
+const SECT_RE = /<w:sectPr\b[^>]*\/>|<w:sectPr\b[\s\S]*?<\/w:sectPr>/;
 interface Piece { start: number; end: number; xml: string }
 const ROW_RE = /<w:tr[\s>][\s\S]*?<\/w:tr>/g;
 const CELL_RE = /<w:tc[\s>][\s\S]*?<\/w:tc>/g;
@@ -257,7 +264,7 @@ export async function editDocx(bytes: Uint8Array, o: DocxEditOptions): Promise<D
         continue;
       }
       if (blank(lines[i])) continue;
-      let pPr = seg.kind === "p" ? pPrOf(ref).replace(/<w:rPr>[\s\S]*?<\/w:rPr>/, "").replace(/<w:numPr>[\s\S]*?<\/w:numPr>/, "") : "";
+      let pPr = seg.kind === "p" ? pPrOf(ref).replace(/<w:rPr>[\s\S]*?<\/w:rPr>/, "").replace(/<w:numPr>[\s\S]*?<\/w:numPr>/, "").replace(SECT_RE, "") : "";
       const md = ins.style && ins.style !== "normal" ? { ...mdMark(lines[i]), style: undefined } : mdMark(lines[i]);
       const style = md.style ?? ins.style ?? "normal";
       if (/^heading[123]$/.test(style)) pPr = `<w:pPr><w:pStyle w:val="Heading${style.slice(-1)}"/></w:pPr>`;
@@ -280,15 +287,19 @@ export async function editDocx(bytes: Uint8Array, o: DocxEditOptions): Promise<D
     let tx = text.get(seg)!;
     const rows = pieces(tx, ROW_RE);
     const width = pieces(rows[0]?.xml ?? "", CELL_RE).length;
+    // bảng có cấu trúc riêng: ghép lại từ chữ sẽ làm mất nội dung hoặc hỏng tệp, nên chỉ cho sửa từng ô
+    if (/<w:tbl[\s>]/.test(tx.slice(6)) || /<w:sdt[\s>]|<w:gridSpan\b|<w:vMerge\b/.test(tx) || rows.some((r) => pieces(r.xml, CELL_RE).length !== width))
+      throw new Error(`replace_paragraph: ${describeTable(seg)} có ô gộp hoặc bảng lồng nhau nên không viết lại cả bảng được. Sửa từng ô bằng table: [{table:${tables.indexOf(seg) + 1}, op:'set_cell', row, col, text}].`);
     const bad = want.findIndex((r) => r.length !== width);
     if (!want.length || bad >= 0) throw new Error(`replace_paragraph: hàng ${bad + 1} có ${want[bad]?.length ?? 0} ô nhưng ${describeTable(seg)}.`);
-    const next = want.map((vals, r) => {
-      const at = rows[r];
-      if (!at) return cloneRow(rows[rows.length - 1].xml, vals);
+    const same = (cell: string, v: string) => cellText(cell).replace(/\\\|/g, "|") === v.replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
+    const last = rows[rows.length - 1];
+    if (want.length > rows.length) tx = tx.slice(0, last.end) + want.slice(rows.length).map((v) => cloneRow(last.xml, v)).join("") + tx.slice(last.end);
+    for (let r = rows.length - 1; r >= 0; r--) {
+      const vals = want[r];
       let k = 0;
-      return at.xml.replace(CELL_RE, (cell) => { const v = vals[k++] ?? ""; return paragraphText(cell).trim() === v.replace(/\*\*/g, "") ? cell : setCell(cell, v); });
-    });
-    tx = tx.slice(0, rows[0].start) + next.join("") + tx.slice(rows[rows.length - 1].end);
+      tx = splice(tx, rows[r], vals ? rows[r].xml.replace(CELL_RE, (cell) => { const v = vals[k++] ?? ""; return same(cell, v) ? cell : setCell(cell, v); }) : "");
+    }
     text.set(seg, tx);
   };
 
@@ -303,9 +314,18 @@ export async function editDocx(bytes: Uint8Array, o: DocxEditOptions): Promise<D
     if (seg.kind !== "p") throw new Error(`replace_paragraph: ¶${r.para} là ${describeTable(seg)}. Sửa ô bằng table: [{table:${tables.indexOf(seg) + 1}, op:'set_cell', row, col, text}].`);
     const old = text.get(seg)!;
     const [first = "", ...rest] = String(r.text ?? "").split("\n").filter((l, i, all) => all.length === 1 || !blank(l));
-    const md = mdMark(/<w:numPr>/.test(old) ? first.replace(/^\s*\d{1,3}[.)]\s+/, "") : first); // Word tự đánh số: bỏ "2. " chép từ read_document
-    const keep = !md.style || (md.style === "bullet" ? /<w:numPr>/.test(old) : isHeading(old)); // đoạn đã đúng kiểu: chỉ thay chữ, giữ định dạng
-    text.set(seg, (keep ? para(md.text, pPrOf(old), firstRPr(old)) : build(seg, old, { text: first }).join("")) + (rest.length ? build(seg, old, { text: rest.join("\n") }).join("") : ""));
+    const typedDash = /^\s*[-–•]\s/.test(paragraphText(old)); // gạch đầu dòng gõ tay (văn bản hành chính): giữ nguyên kiểu đoạn, giữ cả dấu gạch
+    const md = typedDash && /^\s*[-–•]\s/.test(first) ? { text: first } : mdMark(/<w:numPr>/.test(old) ? first.replace(/^\s*\d{1,3}[.)]\s+/, "") : first); // Word tự đánh số: bỏ "2. " chép từ read_document
+    const style = "style" in md ? md.style : undefined;
+    const keep = !style || (style === "bullet" ? /<w:numPr>/.test(old) : isHeading(old)); // đoạn đã đúng kiểu: chỉ thay chữ, giữ định dạng
+    const asTable = /^\s*\|.*\|\s*$/.test(first) && rest.some((l) => /^\s*\|/.test(l));
+    if (keep && !rest.length) text.set(seg, para(md.text, pPrOf(old), firstRPr(old)));
+    else {
+      const sect = SECT_RE.exec(pPrOf(old))?.[0]; // ngắt phần gắn vào đoạn này: dời xuống sau phần vừa thay
+      const bare = old.replace(SECT_RE, "");
+      const made = asTable || !keep ? build(seg, bare, { text: [first, ...rest].join("\n") }) : [para(md.text, pPrOf(bare), firstRPr(bare)), ...(rest.length ? build(seg, bare, { text: rest.join("\n") }) : [])];
+      text.set(seg, made.join("") + (sect ? `<w:p><w:pPr>${sect}</w:pPr></w:p>` : ""));
+    }
     note(`¶${r.para}: “${preview(paragraphText(old))}” → “${preview(String(r.text))}”`);
   }
   // 2) định dạng

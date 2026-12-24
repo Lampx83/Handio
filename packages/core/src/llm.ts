@@ -73,6 +73,8 @@ export interface ChatOptions {
   onFirst?: () => void;
   notify?: (msg: string) => void;
   retries?: number;
+  /** Số lần chờ khi máy chủ quá tải (502–504); mặc định retries + 4. */
+  serverRetries?: number;
 }
 
 export type LlmErrorKind = "context" | "auth" | "rate" | "server" | "network" | "abort" | "insecure" | "quota" | "";
@@ -221,6 +223,7 @@ export class LlmClient {
   /** Máy chủ (địa chỉ) đã từ chối `thinking_token_budget`. */
   private noThinkBudget = new Set<string>();
   private windows = new Map<string, number>();
+  private windowRetry = new Map<string, number>();
   constructor(private getConfig: () => LlmConfig, private fetchImpl: typeof fetch = (...a) => fetch(...a)) {}
 
   private async headers(accept = "text/event-stream"): Promise<Record<string, string>> {
@@ -284,6 +287,8 @@ export class LlmClient {
     const k = c.baseUrl + "\u0000" + c.model;
     const known = this.windows.get(k);
     if (known !== undefined) return known;
+    if (Date.now() < (this.windowRetry.get(k) ?? 0)) return 0; // vừa hỏi không được: khỏi bắt mỗi lượt chờ
+    this.windowRetry.set(k, Date.now() + 5 * 60_000);
     try {
       assertSecureEndpoint(c.baseUrl, c.allowInsecure);
       const r = await this.fetchImpl(c.baseUrl.replace(/\/+$/, "") + "/models", { headers: await this.headers("application/json"), signal, redirect: "error" });
@@ -320,6 +325,7 @@ export class LlmClient {
       body.tools = o.tools;
       body.tool_choice = "auto";
     }
+    if ((o.thinking ?? c.thinking) && o.thinkingBudget && o.thinkingBudget <= 1024 && this.noThinkBudget.has(c.baseUrl)) body.chat_template_kwargs = { enable_thinking: false };
     if (body.chat_template_kwargs && (o.thinking ?? c.thinking) && o.thinkingBudget && !this.noThinkBudget.has(c.baseUrl)) body.thinking_token_budget = o.thinkingBudget;
     let payload = JSON.stringify(body);
     const retries = o.retries ?? 6;
@@ -344,6 +350,7 @@ export class LlmClient {
         if ((resp.status === 400 || resp.status === 422) && "thinking_token_budget" in body && /thinking_token_budget/.test(text)) {
           this.noThinkBudget.add(c.baseUrl);
           delete body.thinking_token_budget;
+          if (o.thinkingBudget! <= 1024) body.chat_template_kwargs = { enable_thinking: false }; // tự bật mà không giới hạn được thì thôi, kẻo nghĩ rất lâu
           payload = JSON.stringify(body);
           continue;
         }
@@ -355,7 +362,7 @@ export class LlmClient {
           await sleep(wait * 1000, o.signal);
           continue;
         }
-        if (err.kind === "server" && attempt <= retries + 4) {
+        if (err.kind === "server" && attempt <= (o.serverRetries ?? retries + 4)) {
           const wait = Math.min(5 * attempt, 30);
           notify(`${err.message} Thử lại sau ${wait}s (lần ${attempt})…`);
           await sleep(wait * 1000, o.signal);

@@ -28,6 +28,10 @@ const AGGS: Agg[] = ["sum", "avg", "count", "min", "max"];
 const OPS: WhereOp[] = ["=", "!=", ">", ">=", "<", "<=", "contains"];
 const LABEL: Record<Agg, string> = { sum: "tổng", avg: "trung bình", count: "số dòng", min: "nhỏ nhất", max: "lớn nhất" };
 const key = (s: unknown): string => fold(String(s ?? "")).replace(/[\s_]+/g, " ").trim();
+/** So GIÁ TRỊ: chỉ bỏ qua hoa thường và khoảng trắng. Không bỏ dấu: "Hùng" và "Hưng" là hai người. */
+const val = (s: unknown): string => String(s ?? "").normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
+/** Ô nhãn của dòng tổng có sẵn trong bảng. "Tổng hợp", "Tổng công ty" là dữ liệu thường. */
+const TOTAL_RE = /^(tổng|tổng số|cộng|tổng cộng\b.*|total|grand total|sum)\s*:?$/iu;
 /** Bỏ sai số dấu phẩy động (0,1 + 0,2) mà không làm tròn dữ liệu thật. */
 const num = (n: number): string => String(Number(n.toPrecision(14)));
 
@@ -70,7 +74,10 @@ export function tableStats(table: string[][], q: StatsQuery, typed = false): Sta
   }
   const headers = table[hi].map((c) => c.trim());
   const at = (c: string): number => headers.findIndex((h) => key(h) === key(c));
-  const data = table.slice(hi + 1).filter((r) => r.some((c) => (c ?? "").trim() !== ""));
+  const askedTotal = where.some((w) => TOTAL_RE.test(String(w.value).trim()));
+  const isTotal = (r: string[]) => !askedTotal && r.some((c) => TOTAL_RE.test((c ?? "").normalize("NFC").trim()));
+  const filled = table.slice(hi + 1).filter((r) => r.some((c) => (c ?? "").trim() !== ""));
+  const data = filled.filter((r) => !isTotal(r));
   const cell = (r: string[], i: number): string => (r[i] ?? "").trim();
   const locs = new Map<number, "vi" | "en">();
   const loc = (i: number): "vi" | "en" => {
@@ -81,10 +88,10 @@ export function tableStats(table: string[][], q: StatsQuery, typed = false): Sta
   const test = (r: string[], w: NonNullable<StatsQuery["where"]>[number]): boolean => {
     const i = at(w.column);
     const raw = cell(r, i);
-    if (w.op === "contains") return key(raw).includes(key(w.value));
+    if (w.op === "contains") return val(raw).includes(val(w.value));
     const a = toNumber(raw, loc(i));
     const b = typeof w.value === "number" ? w.value : toNumber(String(w.value), /^-?\d+\.\d+$/.test(String(w.value).trim()) ? "en" : loc(i));
-    if (w.op === "=" || w.op === "!=") return (a !== null && b !== null ? a === b : key(raw) === key(w.value)) === (w.op === "=");
+    if (w.op === "=" || w.op === "!=") return (a !== null && b !== null ? a === b : val(raw) === val(w.value)) === (w.op === "=");
     // ngày yyyy-mm-dd so theo chữ được; còn lại phải là số
     const iso = /^\d{4}-\d{2}(-\d{2})?/;
     const [x, y]: [number | string, number | string] | [null, null] = a !== null && b !== null ? [a, b] : iso.test(raw) && iso.test(String(w.value)) ? [raw, String(w.value)] : [null, null];
@@ -96,7 +103,7 @@ export function tableStats(table: string[][], q: StatsQuery, typed = false): Sta
   const groups = new Map<string, { label: string[]; rows: string[][] }>();
   for (const r of rows) {
     const label = gi.map((i) => cell(r, i) || "(trống)");
-    const k = label.map(key).join("\u0001");
+    const k = label.map(val).join("\u0001");
     const g = groups.get(k);
     if (g) g.rows.push(r);
     else groups.set(k, { label, rows: [r] });
@@ -116,6 +123,12 @@ export function tableStats(table: string[][], q: StatsQuery, typed = false): Sta
   const nGroups = list.length;
   if (gi.length) list = list.slice(0, Math.max(1, Math.min(Math.floor(Number(q.limit) || 200), 200)));
   const notes: string[] = [];
+  if (data.length < filled.length) notes.push(`Đã bỏ ${filled.length - data.length} dòng tổng có sẵn trong bảng (“${filled.find(isTotal)!.find((c) => TOTAL_RE.test((c ?? "").normalize("NFC").trim()))}”) để không cộng trùng.`);
+  if (!rows.length && data.length)
+    for (const w of where.filter((x) => x.op === "=" || x.op === "contains")) {
+      const seen = [...new Set(data.map((r) => cell(r, at(w.column))).filter(Boolean))];
+      if (!data.some((r) => test(r, w))) notes.push(`Không có dòng nào có ${w.column} ${w.op} “${w.value}”. Các giá trị đang có: ${seen.slice(0, 12).join(", ")}${seen.length > 12 ? "…" : ""}.`);
+    }
   for (const i of new Set(q.values.filter((v) => v.column && v.agg !== "count").map((v) => at(v.column!)))) {
     const cells = rows.map((r) => cell(r, i));
     const empty = cells.filter((c) => c === "").length;

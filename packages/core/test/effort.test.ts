@@ -39,7 +39,10 @@ describe("gửi trần suy luận tới máy chủ", () => {
     expect((await c.chat([], { thinking: true, thinkingBudget: 500 })).content).toBe("ok");
     await c.chat([], { thinking: true, thinkingBudget: 500 });
     expect(bodies.map((b) => b.thinking_token_budget)).toEqual([500, undefined, undefined]);
-    expect(bodies.every((b) => b.chat_template_kwargs.enable_thinking)).toBe(true);
+    // tự bật mà không giới hạn được thì tắt; người dùng tự bật (trần cao) thì vẫn suy luận
+    expect(bodies.map((b) => b.chat_template_kwargs.enable_thinking)).toEqual([true, false, false]);
+    await c.chat([], { thinking: true, thinkingBudget: 4096 });
+    expect(bodies.at(-1)).toMatchObject({ chat_template_kwargs: { enable_thinking: true } });
   });
   it("không suy luận thì không gửi trần", async () => {
     let body: any;

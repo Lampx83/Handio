@@ -110,17 +110,17 @@ async function pastedAlias(ctx: ToolContext, raw: string, abs: string): Promise<
 
 /**
  * Mô hình chép phần đuôi của "Working directory" vào đường dẫn tương đối ("Tài liệu/Đề án/a.docx" khi dự án chính là …/Tài liệu/Đề án): tệp sẽ rơi vào
- * thư mục con lồng nhau mà người dùng không thấy. Bỏ phần lặp khi nó dài từ 2 cấp (hoặc 1 cấp mà tệp đích đang có thật) và dự án không có thư mục tên đó.
+ * thư mục con lồng nhau mà người dùng không thấy. Bỏ phần lặp khi nó dài từ 2 cấp và dự án không có thư mục tên đó. Lặp 1 cấp thì để nguyên: "ws/index.html"
+ * trong dự án ws có thể là thư mục con thật sắp tạo, bỏ đi sẽ ghi đè index.html ở gốc.
  */
 async function repeatedRoot(ctx: ToolContext, raw: string): Promise<string | null> {
   const same = (x: string) => x.normalize("NFC").toLowerCase();
   const rs = normalize(ctx.root).split("/").filter(Boolean);
   const as = normalize(raw).split("/").filter(Boolean);
-  for (let k = Math.min(rs.length, as.length); k >= 1; k--) {
+  for (let k = Math.min(rs.length, as.length); k >= 2; k--) {
     if (!rs.slice(-k).every((seg, i) => same(seg) === same(as[i]))) continue;
     if (await ctx.env.stat(join(ctx.root, as[0]))) return null;
-    const abs = join(ctx.root, ...as.slice(k));
-    return k >= 2 || (as.length > 1 && (await ctx.env.stat(abs))) ? abs : null;
+    return join(ctx.root, ...as.slice(k));
   }
   return null;
 }
@@ -494,7 +494,7 @@ export function builtinTools(env: Env): Tool[] {
         if (st.isDir) throw new ToolError(`${a.path} là thư mục; dùng list_dir.`, "wrong_type");
         // mô hình hay gọi nhầm read_file cho tệp văn phòng: đọc luôn thay vì bắt gọi lại bằng read_document (offset ở đây là số dòng nên bỏ qua)
         const office = OFFICE_RE.test(p) ? officeReaders.get(ctx.env) : undefined;
-        if (office) return office.read(ctx, { path: a.path, para: a.offset });
+        if (office) return (await office.read(ctx, { path: a.path, line: a.offset })).replace(/đọc tiếp bằng offset=(\d+)\)/, "đọc tiếp bằng read_document với offset=$1)").replace(/đọc tiếp bằng range/g, "đọc tiếp bằng read_document với range");
         const text = await readText(ctx, p);
         ctx.readFiles.set(p, st.mtimeMs);
         const lines = text.split("\n");
@@ -578,6 +578,7 @@ export function builtinTools(env: Env): Tool[] {
         let scanned = 0;
         let officeLeft = 60;
         let binary = false;
+        const missed: string[] = []; // tệp văn phòng chưa tìm được: phải nói ra, không trả lời là "không có"
         const hit = (f: string, loc: string | number, line: string): boolean => {
           const m = rx.exec(line);
           if (!m || skip-- > 0) return false;
@@ -589,6 +590,7 @@ export function builtinTools(env: Env): Tool[] {
         };
         const full = () => out.join("\n") + `\n… (mới hiện ${out.length} kết quả, CÒN NỮA: gọi lại với offset=${from + out.length} để xem tiếp, hoặc thu hẹp tìm kiếm)`;
         for await (const f of files) {
+          if (ctx.signal?.aborted) break;
           if (a.glob && !matchGlob(a.glob, relPath(ctx, f))) continue;
           if (++scanned > 5000) break;
           let data: Uint8Array;
@@ -598,8 +600,11 @@ export function builtinTools(env: Env): Tool[] {
             continue;
           }
           if (office && OFFICE_RE.test(f)) {
-            if (data.length > 25_000_000 || officeLeft-- <= 0) continue;
-            const units = await office.units(data, f).catch(() => []);
+            const units = data.length > 25_000_000 || officeLeft-- <= 0 ? null : await office.units(data, f).catch(() => null);
+            if (!units) {
+              missed.push(relPath(ctx, f));
+              continue;
+            }
             for (const u of units) for (const line of u.text.split("\n")) if (hit(f, u.loc, line.normalize("NFC"))) return full();
             continue;
           }
@@ -611,7 +616,8 @@ export function builtinTools(env: Env): Tool[] {
           for (let i = 0; i < lines.length; i++) if (hit(f, i + 1, lines[i])) return full();
         }
         if (!out.length && binary && st.isFile) throw new ToolError(`${a.path} là tệp nhị phân hoặc quá lớn nên grep không tìm bên trong được.`, "binary");
-        return out.length ? out.join("\n") : "(không có kết quả)";
+        const note = missed.length ? `\n⚠ Còn chưa tìm được trong ${missed.length} tệp (quá lớn, hỏng, có mật khẩu, hoặc quá 60 tệp một lần): ${missed.slice(0, 8).join(", ")}${missed.length > 8 ? "…" : ""}. Tìm riêng bằng path nếu cần.` : "";
+        return (out.length ? out.join("\n") : "(không có kết quả)") + note;
       },
     },
     {

@@ -116,7 +116,7 @@ function parseNumbering(xml: string | null): NumInfo {
   return { ordered, chain, start };
 }
 
-const cellText = (tc: string): string =>
+export const cellText = (tc: string): string =>
   topLevel(tc.replace(/^<w:tc[^>]*>/, "").replace(/<\/w:tc>$/, ""))
     .map((e) => (e.kind === "p" ? paragraphText(e.xml) : ""))
     .filter(Boolean)

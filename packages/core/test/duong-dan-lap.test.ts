@@ -8,8 +8,7 @@ describe("đường dẫn lặp lại phần đuôi của thư mục dự án", 
     expect(await resolveSafe(at(), "Tài liệu/Đề án/bang-diem.xlsx")).toBe("/nha/Tài liệu/Đề án/bang-diem.xlsx");
     expect(await resolveSafe(at(), "Tài liệu/Đề án")).toBe("/nha/Tài liệu/Đề án");
   });
-  it("lặp 1 cấp: chỉ bỏ khi tệp đích đang có thật; tạo thư mục con trùng tên dự án vẫn được", async () => {
-    expect(await resolveSafe(at({ "a.txt": "x" }), "Đề án/a.txt")).toBe("/nha/Tài liệu/Đề án/a.txt");
+  it("lặp 1 cấp: để nguyên, vì có thể là thư mục con thật sắp tạo", async () => {
     expect(await resolveSafe(at(), "Đề án/moi.txt")).toBe("/nha/Tài liệu/Đề án/Đề án/moi.txt");
   });
   it("dự án có sẵn thư mục tên đó: giữ nguyên", async () => {

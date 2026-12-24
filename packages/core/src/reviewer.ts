@@ -13,6 +13,8 @@ export interface ReviewInput {
   /** Dữ liệu nguồn agent đã đọc trong lượt (kết quả công cụ). */
   sources: { name: string; text: string }[];
   report: string;
+  /** Tệp cũng vừa tạo/sửa nhưng không đưa vào (quá nhiều, quá lớn, nhị phân). */
+  omitted?: string[];
 }
 
 export const REVIEW_SYSTEM = `You are a strict, independent reviewer. An assistant did a job for a user. You see the user's request, the source data the assistant read, the ACTUAL content of the files it produced, and its final report. Decide whether the result really satisfies the request.
@@ -43,6 +45,7 @@ export function reviewPrompt(i: ReviewInput, maxChars = 36_000): ChatMessage[] {
   const src = Math.floor((maxChars * 0.3) / Math.max(1, i.sources.length));
   if (i.sources.length) parts.push("## Dữ liệu nguồn agent đã đọc\n" + i.sources.map((s) => `### ${s.name}\n${clip(s.text, src)}`).join("\n\n"));
   parts.push("## Nội dung thật của tệp kết quả\n" + i.files.map((f) => `### ${f.path}${facts(f)}\n${clip(f.text, per)}`).join("\n\n"));
+  if (i.omitted?.length) parts.push(`## Tệp khác cũng đã được tạo hoặc sửa nhưng không đưa vào đây (không phải là thiếu)\n${i.omitted.slice(0, 40).join(", ")}`);
   parts.push("## Báo cáo của agent\n" + clip(i.report, 3000));
   return [{ role: "system", content: REVIEW_SYSTEM }, { role: "user", content: parts.join("\n\n") }];
 }
@@ -59,9 +62,9 @@ export function parseReview(text: string): string[] {
   }
 }
 
-const FILE_RE = /[\p{L}\p{N}_][\p{L}\p{N}_\-./]*\.(?:docx|xlsx|pptx|pdf|csv|html|md|txt|json|svg)(?![\p{L}\p{N}])/giu;
+const FILE_RE = /[\p{L}\p{N}_][\p{L}\p{N}_\-./]{0,120}\.(?:docx|xlsx|pptx|pdf|csv|html|md|txt|json|svg)(?![\p{L}\p{N}])/giu;
 /** Tên tệp sản phẩm được nhắc trong một đoạn văn (bỏ địa chỉ web). */
 export function namedFiles(text: string): string[] {
-  const t = text.replace(/https?:\/\/\S+/g, " ");
+  const t = text.slice(0, 20_000).replace(/https?:\/\/\S+/g, " ");
   return [...new Set([...t.matchAll(FILE_RE)].map((m) => m[0]))];
 }
