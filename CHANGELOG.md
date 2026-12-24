@@ -6,7 +6,7 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 ## [Chưa phát hành]
 
 ### Thêm
-- **Trang trí ngày lễ (bản web)**: dịp Noel, Tết, 8/3, 2/9, Trung thu và 20/11, màn hình bắt đầu có trang trí và một thiệp chúc. Noel này chữ N ngồi xe trượt, bấm vào để mở thiệp. Vào cuộc trò chuyện là tự ẩn; không thích thì bấm **Tắt trang trí** trên thiệp.
+- **Trang trí ngày lễ (bản web)**: dịp Noel, Tết, 8/3, 2/9, Trung thu và 20/11, màn hình bắt đầu có trang trí và một thiệp chúc. Noel này màn hình bắt đầu khoác áo đỏ, có chút tuyết ở thanh trên; chữ N ngồi xe trượt, bấm vào để mở thiệp. Vào cuộc trò chuyện là tự ẩn; không thích thì bấm **Tắt trang trí** trên thiệp.
 
 ## [0.9.0] - 2026-12-23
 
