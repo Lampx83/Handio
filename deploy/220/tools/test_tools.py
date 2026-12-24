@@ -335,6 +335,9 @@ class Server(unittest.TestCase):
             tools.fetch_url = real
             tools.LIMITER.hits.clear()
         self.assertEqual(res, [502] * tools.MAX_PER_USER)
+        end = time.time() + 5       # máy chủ trả lời xong mới trừ bộ đếm: khách có thể tới đây trước
+        while tools.ACTIVE and time.time() < end:
+            time.sleep(0.01)
         self.assertEqual(tools.ACTIVE, {})
 
     def test_healthz_has_counts_only(self):
