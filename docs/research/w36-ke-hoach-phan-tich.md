@@ -45,7 +45,11 @@ Tài liệu này được viết **trước** mọi lần chạy bộ bài giữ
 
 Số liệu chẩn đoán Handio (giả danh HMAC, không nội dung) 08/10–25/12/2026: khoảng 71 người, ~1.200 lượt, ~80% từ một học phần. Dùng để nêu tần suất `ctx_high`, `compactions`, `context_overflow`, `step_limit` ngoài thực tế, tức là lý do bài toán đáng đo. Không suy rộng ra hành vi người học.
 
-Chính sách quyền riêng tư (cập nhật 23/12/2026) nói số liệu kỹ thuật được giữ lâu dài và áp dụng cả số liệu đã thu trước đó, thay cho mức 90 ngày trước đây. Bài báo phải nêu rõ điều này. Với số liệu thu trước 23/12, cần cân nhắc: chỉ dùng số gộp, hoặc có căn cứ của Trường cho việc giữ lại.
+**Quy tắc dữ liệu thu trước 23/12/2026 (áp dụng trước mọi lần trích):** số liệu thu trước 23/12/2026 được thu khi chính sách còn hứa giữ 90 ngày. Từ 23/12/2026, chính sách mới ghi là giữ lâu dài và áp dụng cả số liệu cũ. Bài này **chỉ dùng một bản ghi thu trước 23/12/2026 khi ngày trích chưa quá 90 ngày kể từ ngày thu bản ghi đó**. Quy tắc áp dụng **kể cả ở dạng số gộp**, ví dụ bảng đếm theo ngày hay tỉ lệ tín hiệu.
+- Mỗi lần trích phải ghi: ngày trích, khoảng ngày thu được dùng, số bản ghi bị loại vì quá hạn.
+- Bản ghi thu từ 23/12/2026 trở đi theo chính sách mới.
+- Có xoá phần quá hạn khỏi máy chủ hay không là quyết định của thầy Lâm. Bài này không xoá gì và không dựa vào việc phần đó còn hay mất.
+- Hệ quả: nếu trích vào 05/2027 thì toàn bộ số liệu 10–12/2026 (trước 23/12) đã quá 90 ngày, nên **không dùng được**. Muốn dùng phần 08/10–22/12 thì phải trích (số gộp) trước khi từng ngày quá hạn: ngày 08/10 hết hạn ngày 06/01/2027, ngày 22/12 hết hạn ngày 22/03/2027. Mục 5 vì vậy có thể chỉ còn số liệu từ 23/12/2026.
 
 ## 6. Ranh giới với bộ bài chính
 
