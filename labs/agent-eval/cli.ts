@@ -8,6 +8,7 @@ import { runAgent } from "../code-bench/harness";
 import { missingRequirement, runAttempt, selfCheck, taskResult, type RunAgentFn } from "./runner";
 import { compareRuns, formatComparison, formatReport, mergeRuns, taskStats, type RunSummary } from "./stats";
 import { TASKS, type EvalTask } from "./tasks";
+import { TASKS_W36 } from "./tasks-w36";
 
 const gitInfo = (root: string) => {
   const q = (c: string) => {
@@ -25,7 +26,9 @@ function pick(args: string[]): EvalTask[] {
   const opt = (n: string) => (args.includes(n) ? args[args.indexOf(n) + 1] : "");
   const only = opt("--only").split(",").map((s) => s.trim()).filter(Boolean);
   const group = opt("--group");
-  return TASKS.filter((t) => (!only.length || only.some((p) => t.id.startsWith(p))) && (!group || t.group === group));
+  // `--set w36`: bộ bài giữ riêng của thí nghiệm W36 (không chạy mặc định).
+  const base = opt("--set") === "w36" ? TASKS_W36 : TASKS;
+  return base.filter((t) => (!only.length || only.some((p) => t.id.startsWith(p))) && (!group || t.group === group));
 }
 
 export async function main(args: string[], root: string): Promise<number> {
