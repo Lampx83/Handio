@@ -62,3 +62,35 @@ Số liệu chẩn đoán Handio (giả danh HMAC, không nội dung) 08/10–25
 ## 7. Thay đổi so với bản khoá
 
 (chưa có)
+
+## Sửa sau phản biện thiết kế 27/12/2026 (chưa khoá, chưa chạy)
+
+Kế hoạch chưa có lần chạy nào trên bộ bài giữ riêng, nên các thay đổi dưới đây hợp lệ. Mỗi mục ghi rõ phần nào đã sửa trong mã.
+
+1. **Bộ bài (A1).** Chữ đệm phải cùng chủ đề và có số, tên, mã gây nhiễu. Câu đáp án diễn đạt nhiều cách, không in đậm, có tham chiếu chéo. Mỗi họ sinh 2 hạt giống, thành 80 bài.
+   - Chưa sửa trong `tasks-w36.ts`.
+2. **Kiểm tra can thiệp (A2).** Chạy các cỡ xs, m, xl của bài nháp, dùng hạt giống ngoài bộ giữ riêng. Đo prompt lớn nhất, số lần lược, số lần nén.
+   - Ở cỡ l và xl, nhánh 32k phải lược hoặc nén ở phần lớn số lần chạy; nếu không thì dừng.
+   - Ngưỡng ở nhánh 32k: lược khoảng 14,7k token (0,45L), nén khoảng 24,6k (0,75L).
+3. **Can thiệp (A3).** L điều khiển các cơ chế sau, và bài báo cáo tác động gộp của tất cả:
+   - lược kết quả công cụ ở 0,45L; nén ở 0,75L;
+   - trần kết quả công cụ 12.000 hoặc 24.000 ký tự;
+   - phần tệp đã đọc được giữ lại: min(48.000 ký tự, 0,25L);
+   - cắt đề dài quá 0,5L;
+   - đầu vào của bước tự soát.
+4. **Công suất (A4).** Mô phỏng ở `Research/W36-Handio-ngan-sach-ngu-canh/phan-tich/w36_cong_suat.py` (seed 36036). Kiểm hoán vị theo bài cho H2, công suất theo mức tương tác 15/20/25 điểm:
+   - 40 bài × 5 lần: 0,32 / 0,54 / 0,68;
+   - 80 bài × 5 lần: 0,58 / 0,82 / 0,93;
+   - 160 bài × 3 lần: 0,68 / 0,90 / 0,98.
+   - Chọn 80 bài × 5 lần (800 lần chạy). Bỏ giả thuyết tương đương (TOST); với cỡ nhỏ chỉ báo khoảng tin cậy.
+   - Tính lại công suất theo tỉ lệ đạt của bộ phát triển trước khi khoá.
+5. **Phân tích chính (A5).** Kiểm hoán vị, đơn vị là bài, trên hiệu số tỉ lệ đạt giữa 98k và 32k, so nhóm cỡ xs–s với nhóm l–xl. Mô hình hỗn hợp, với cỡ là biến phân loại, chỉ là phân tích phụ. Bỏ McNemar.
+6. **Bộ chạy (A6).** Cần:
+   - script lập lịch xen nhánh qua `HANDIO_EVAL_SETTINGS='{"contextTokens":32767}'` hoặc 98304;
+   - ghi số lần nén, số lần lược, prompt lớn nhất, số lần gọi subagent;
+   - cố định nhiệt độ.
+   - Chưa sửa trong mã.
+7. **Môi trường (A7).**
+   - Bỏ chữ "pre-registered"; kế hoạch được commit và gắn thẻ trên kho công khai trước khi chạy.
+   - Đóng băng cấu hình vLLM trong cửa sổ chạy; dùng khoá riêng cho việc chạy hàng loạt; tránh 22:00–06:30.
+8. **Dữ liệu hiện trường (B1).** Bỏ khỏi bài.
