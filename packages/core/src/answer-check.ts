@@ -66,6 +66,7 @@ export function oddFigures(reply: string, sources: string): string[] {
 const DATE_RE = /(?<![\d/])(\d{1,2})\s?[/.-]\s?(\d{1,2})\s?[/.-]\s?(\d{4})(?!\d)|ngày\s+(\d{1,2})\s+tháng\s+(\d{1,2})(?:\s+năm\s+(\d{4}))?/giu;
 const dates = (t: string): Map<string, string> => new Map([...t.matchAll(DATE_RE)].map((m) => [`${Number(m[1] ?? m[4])}/${Number(m[2] ?? m[5])}`, m[0]]));
 const LAW_RE = /\d{1,4}\/(?:\d{4}\/)?(?:NĐ|TT|QĐ|QH|NQ|CV|CT|TTLT)[\p{Lu}\d-]*/gu;
+const ORG_RE = /(?<!\p{L})(?:ĐH|Đại học|Trường|Học viện|Công ty|Tập đoàn|Ngân hàng|Bệnh viện|Sở|University of)\s+(?:\p{Lu}[\p{L}.]*\s?){1,6}/u;
 const STATE_RE = /nhà nước|bộ tài chính|chính phủ|nghị định|thông tư|pháp luật|luật /iu;
 
 /**
@@ -80,6 +81,12 @@ export function unsourced(reply: string, sources: string): string[] {
     const src = [...bigs(sources), ...plain(sources)];
     const derived = (n: number) => src.some((a) => a === n || (n > a && n % a === 0 && n / a <= 31) || src.some((b) => a - b === n || a + b === n));
     for (const n of bigs(reply)) if (src.length && !derived(n)) out.push(n.toLocaleString("vi-VN"));
+  }
+  // kể thành tích của một nơi có thật ("ĐH X đạt 85% người đăng ký"): không có trong nguồn thì là bịa
+  for (const line of reply.replace(/\*\*/g, "").split("\n")) {
+    const org = ORG_RE.exec(line)?.[0];
+    if (!org || sources.includes(org)) continue;
+    for (const m of line.matchAll(/(?<![\d.,])\d{1,3}(?:[.,]\d+)?\s?%/g)) if (!sources.includes(m[0])) out.push(`${m[0]} (${org})`);
   }
   return [...new Set(out)].slice(0, 6);
 }
