@@ -19,6 +19,7 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 
 ### Sửa
 - Agent không còn báo "Đã sửa" khi chưa có tệp nào thay đổi: bị nhắc và làm thật rồi mới báo.
+- **Hỏi quyền chạy lệnh đúng lúc hơn**: lệnh git có thể làm mất phần bạn chưa lưu, hoặc lệnh trong một kho mã có cấu hình lạ, luôn được hỏi trước. "Luôn cho phép" chỉ nhớ đúng loại lệnh bạn đã duyệt.
 - **Tạo văn bản Word có chữ ký thiếu chức danh** không còn báo lỗi.
 - **Phần trăm, tổng và phép nhân ở tab Work tính bằng máy tính**; số không khớp với số liệu trong tệp thì agent tính lại trước khi trả lời.
 - **Bớt nói sai nguồn ở tab Work**: trước khi nói "tài liệu không nêu", các tệp khác trong thư mục được tìm hộ; ngày, số hiệu văn bản, trích dẫn không có trong tệp thì agent phải sửa lại. Số hiệu văn bản hay mức tiền của Nhà nước vẫn chưa có nguồn thì ứng dụng cảnh báo ngay dưới câu trả lời.
