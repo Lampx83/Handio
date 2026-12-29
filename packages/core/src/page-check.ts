@@ -57,7 +57,15 @@ export function parsePageSteps(raw: unknown): PageStep[] {
     if (!ACTIONS.includes(step.action)) throw new ToolError(`Bước ${n}: action '${String(o.action)}' không hỗ trợ (chỉ click | type | wait | expect_text).`, "bad_args");
     step.selector = str(o.selector, 200) ?? step.selector?.slice(0, 200);
     step.text = str(o.text ?? o.label ?? o.placeholder, 200) ?? step.text?.slice(0, 200);
-    if (step.action === "type") step.value = str(o.value ?? o.content, 500) ?? "";
+    if (step.action === "type") {
+      const given = o.value ?? o.content;
+      if (given !== undefined && given !== null) step.value = str(given, 500) ?? "";
+      else if (step.selector && step.text) {
+        // {type, selector:"#moi", text:"Mua sữa"}: đã có selector thì text chính là chữ cần gõ. Trước đây gõ chuỗi rỗng, báo "không thấy chữ" và agent sửa mãi mã vốn đúng.
+        step.value = step.text;
+        step.text = undefined;
+      } else throw new ToolError(`Bước ${n} (type) thiếu value: chữ cần gõ vào ô, ví dụ {"action":"type","selector":"#ten","value":"An"}.`, "bad_args");
+    }
     if (step.action === "wait") step.ms = Math.max(0, Math.min(Math.floor(Number(o.ms ?? o.wait_ms ?? step.ms) || 500), MAX_STEP_WAIT_MS));
     if ((step.action === "click" || step.action === "type") && !step.selector && !step.text) throw new ToolError(`Bước ${n} (${step.action}) cần selector (CSS) hoặc text (chữ trên nút / placeholder ô nhập).`, "bad_args");
     if (step.action === "expect_text" && !step.text) throw new ToolError(`Bước ${n} (expect_text) cần text.`, "bad_args");
@@ -139,7 +147,7 @@ export function pageTools(env: Env): Tool[] {
                 action: { type: "string", enum: [...ACTIONS] },
                 text: { type: "string", description: "button text (click), placeholder/label (type) or text to find (expect_text)" },
                 selector: { type: "string", description: "CSS selector (click/type), instead of text" },
-                value: { type: "string", description: "text to type (type)" },
+                value: { type: "string", description: "REQUIRED for type: the characters to enter" },
                 ms: { type: "integer", description: "milliseconds (wait)" },
               },
               required: ["action"],

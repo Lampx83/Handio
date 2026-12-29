@@ -13,9 +13,13 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 - **Trang trí ngày lễ (bản web)**: dịp Noel, Tết, 8/3, 2/9, Trung thu và 20/11, màn hình bắt đầu có trang trí và một thiệp chúc. Noel này màn hình bắt đầu khoác áo đỏ, có chút tuyết ở thanh trên; chữ N ngồi xe trượt, bấm vào để mở thiệp. Trang giới thiệu cũng khoác áo đỏ tới hết 1/1. Vào cuộc trò chuyện là tự ẩn; không thích thì bấm **Tắt trang trí** trên thiệp.
 
 ### Thay đổi
+- **Hỏi thì được trả lời ngay**: hỏi “Pivot table là gì?” hay “làm sao để…” thì agent giải thích trong khung chat, không tự tạo hay sửa tệp khi bạn chưa nhờ.
+- **Tệp đang mở không còn bó câu trả lời**: hỏi kiến thức chung vẫn được trả lời đầy đủ; hỏi điều nằm ở tệp khác trong thư mục thì agent tự tìm.
 - **Cửa sổ ngữ cảnh theo máy chủ**: máy chủ cho dài hơn thì agent nhớ được nhiều hơn trong một cuộc trò chuyện, không cần chỉnh Cài đặt.
 
 ### Sửa
+- **Phần trăm và phép nhân ở tab Work tính bằng máy tính**, không còn tính nhẩm.
+- **Tự kiểm trang web gõ đúng chữ**: agent không còn báo nhầm trang hỏng rồi sửa đi sửa lại mã vốn đã đúng.
 - **Tài liệu dài không còn bị đọc thiếu**: agent biết còn phần chưa đọc và đọc tiếp, thay vì tưởng đã đọc hết.
 - **Sửa bảng Word đúng ô**: bảng có nhiều ô trống giống nhau trước đây có thể bị điền nhầm ô đầu tiên; thêm hàng không còn ra hàng trống; dấu `##`, `**` không lọt vào văn bản.
 - **Mục đánh số trong Word chạy tiếp 1, 2, 3** khi giữa các mục có đoạn văn hay bảng, trước đây mục nào cũng thành “1.”.

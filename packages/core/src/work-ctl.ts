@@ -8,6 +8,7 @@ import { join } from "./path";
 import { buildDocView, checkCitation, parseCitations, type DocView } from "./office/locate";
 import { extOf, fold, isReadableDocument } from "./office/readdoc";
 import { isSensitivePath } from "./sensitive";
+import { ATTACH_MARK } from "./task-profile";
 import { relPath, resolveSafe, type ToolContext } from "./tools";
 
 const MAX_DOC = 25 * 1024 * 1024;
@@ -66,7 +67,6 @@ export async function listProcedures(env: Env, root: string): Promise<Procedure[
   return (await loadCommands(env, root)).filter((c) => !c.name.includes(":")).map((c) => ({ name: c.name, description: c.description }));
 }
 
-const ATTACH_MARK = "\n\n[Nội dung các tệp được đính kèm bằng @";
 
 /** Dựng nội dung lệnh từ yêu cầu vừa làm xong: tham số hoá bằng $ARGUMENTS, kèm các bước công cụ đã dùng. */
 export function procedureBody(request: string, tools: string[]): string {

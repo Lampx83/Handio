@@ -294,7 +294,7 @@ describe("giảm token: không gửi lại nội dung tệp đã được đọc
       calls.push({ calls: [{ name: "read_file", args: { path: `f${i}.txt` } }] });
     }
     calls.push({ text: "xong" });
-    const { c, llm } = await makeController(calls, { seed, settings: { contextTokens: 12000 } as any });
+    const { c, llm } = await makeController(calls, { seed, settings: { contextTokens: 13500 } as any });
     await c.send("đọc nhiều");
     const last = llm.calls.at(-1)!.messages.filter((m: any) => m.role === "tool").map((m: any) => String(m.content));
     // cửa sổ rất nhỏ so với 8 tệp lớn: phần đọc cũ phải bị lược hoặc đã được tóm tắt; kết quả mới nhất luôn đầy đủ.

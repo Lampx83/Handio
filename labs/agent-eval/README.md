@@ -72,6 +72,17 @@ Một bài capability đạt k/k ở hai lần chạy liên tiếp thì chuyển
 | 19 docx-sua-nhieu-cho | capability | Work | Sửa nhiều chỗ trong một tệp Word, giữ phần còn lại |
 | 20 nhieu-rang-buoc | capability | Work | Văn bản có nhiều yêu cầu đếm được |
 
+## Hội thoại: hỏi trong và ngoài tệp đang mở
+
+`chats.ts` có 40 câu (8 nhóm A–H): người dùng đính kèm một tệp bằng `@` rồi hỏi trong tệp, ngoài tệp, kiến thức nền, việc khác, nối tiếp, câu bẫy, điều không có trong nguồn. Không có bộ chấm tự động: đọc `chats.md`, so với `ideal` (viết trước khi xem lời đáp) rồi chấm 0–2 cho bốn mục: đúng kiến thức; đúng điều được hỏi; không bị tệp đang mở bó lại; có ích cho bước tiếp theo. Ghi riêng lỗi nặng: bịa, khen sai, từ chối vô lý, lặp nguyên văn, tự tạo hay sửa tệp khi chỉ được hỏi.
+
+```bash
+node labs/agent-eval/run.mjs --chat --only B,C2
+HOI_THOAI=1 MO_HINH=… TEP_KHOA=… MANG=… labs/agent-eval/server/chay.sh ten-luot ~/ra
+```
+
+`--only rieng` chạy bộ câu giữ riêng (`CHATS_RIENG`): chỉ dùng lúc cuối, trên cả bản cũ và bản mới. Đã sửa lời nhắc theo kết quả của nó thì phải thay câu khác.
+
 ## Thêm bài
 
 Thêm vào `tasks.ts`, gồm đề, tệp sẵn có, bộ chấm và **lời giải mẫu**. `--self-test` kiểm tra đề chưa làm phải không đạt, làm theo lời giải phải đạt: bộ chấm không phân biệt được hai trạng thái này thì vô dụng. Bài không cần trình duyệt ẩn còn được kiểm chứng trong `npx vitest run`.

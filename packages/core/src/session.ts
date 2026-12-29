@@ -6,7 +6,7 @@ import type { Env, PageStep } from "./env";
 import { THINK_AUTO, thinkBudget } from "./effort";
 import { REVIEW_SCHEMA, namedFiles, parseReview, reviewPrompt } from "./reviewer";
 import { extOf, formatSections, isOfficeFile, readDocumentSections } from "./office/readdoc";
-import { classifyPrompt, type TaskKind } from "./task-profile";
+import { ATTACH_MARK, asksOnly, classifyPrompt, typedText, type TaskKind } from "./task-profile";
 import { LlmClient, LlmError, type ChatMessage, type ChatResult, type ToolSchema } from "./llm";
 import { loadDesignMd } from "./design-md";
 import { expandCommand, loadAgents, loadCommands, loadDirMemory, loadMemory, loadRules, loadSkills, ruleMatches, type CustomCommand, type CustomSkill, type Rule } from "./memory";
@@ -66,6 +66,8 @@ const BULKY_ARGS = new Set(["write_file", "edit_file", "create_docx", "create_xl
 const prunedArgNote = (n: number) => `[${n} ký tự đã ghi vào tệp; lược bớt khỏi lịch sử để tiết kiệm ngữ cảnh, đọc lại bằng read_file nếu cần]`;
 const PRUNED_ARG_RE = /ký tự đã ghi vào tệp; lược bớt khỏi lịch sử/;
 const MAX_TOOL_CHARS = 12000;
+/** Đặt ngay cạnh tệp đính kèm: lời nhắc hệ thống ở xa, mô hình đọc xong tệp là chỉ trả lời trong phạm vi tệp ấy. */
+const ATTACH_NOTE = "[Tệp trên là bối cảnh, KHÔNG phải ranh giới của câu trả lời. Hỏi kiến thức chung thì trả lời thẳng, đầy đủ. Hỏi điều của đơn vị mà tệp này không có thì tìm ở các tệp khác trong thư mục rồi mới được nói là không có.]";
 /** Công cụ cho dữ liệu nguồn: kết quả được đưa cho người soát đối chiếu. */
 const REVIEW_SOURCES = new Set(["read_file", "read_document", "table_stats", "find_in_documents", "calc", "grep"]);
 const DEFAULT_CTX = 32768;
@@ -762,6 +764,10 @@ export class Session {
         }
         continue;
       }
+      if (isOfficeFile(rel) || /\.pdf$/i.test(rel)) {
+        blocks.push(`<file path="${rel}">(chưa đọc: gọi ${this.tools.has("read_document") ? "read_document" : "read_file"} với đúng path này khi câu hỏi cần tới)</file>`);
+        continue;
+      }
       let body: string;
       try {
         body = await readText(this.ctx, abs);
@@ -780,7 +786,7 @@ export class Session {
     }
     if (!blocks.length) return text;
     if (names.length) this.emit({ type: "notice", level: "info", text: "Đã đính kèm: " + names.join(", ") });
-    return `${text}\n\n[Nội dung các tệp được đính kèm bằng @ (tại thời điểm gửi):]\n${blocks.join("\n")}`;
+    return `${text}${ATTACH_MARK} (tại thời điểm gửi):]\n${blocks.join("\n")}\n${ATTACH_NOTE}`;
   }
 
   /** Cây thư mục (sâu tối đa 2 cấp, tối đa 150 mục) cho `@thư_mục/`; bỏ thư mục sinh ra và tệp nhạy cảm. */
@@ -1282,6 +1288,8 @@ export class Agent {
 
   /** Số lượt soát đã làm trong lượt này; `clean` = lượt gần nhất không thấy lỗi (hoặc không soát được). */
   private reviews = 0;
+  /** Lượt này người dùng chỉ hỏi: lần đầu định tạo hoặc sửa tệp thì nhắc trả lời trong khung chat đã. */
+  private askOnly = false;
   private clean = false;
   private reviewedAt = 0;
   /** Lần soát thứ hai còn nêu lỗi: agent sửa thêm một lần, không soát nữa mà báo người dùng những chỗ nên xem lại. */
@@ -1555,7 +1563,8 @@ export class Agent {
     this.undoMark = s.ctx.undoStack.length;
     this.mistakes = 0;
     const cls = classifyPrompt(userText);
-    this.task = { kind: cls.kind, redo: cls.redoCue && this.messages.length > 1, chars: userText.length };
+    this.task = { kind: cls.kind, redo: cls.redoCue && this.messages.length > 1, chars: typedText(userText).length };
+    this.askOnly = this.depth === 0 && asksOnly(typedText(userText));
     this.firstCall = true;
     this.fixing = this.skipThink = false;
     this.autoThinks = this.failsInRow = 0;
@@ -1577,7 +1586,7 @@ export class Agent {
     try {
       for (let step = 0; step < maxSteps; step++) {
         if (signal?.aborted) throw new LlmError("Đã dừng.", 0, "abort");
-        if (this.depth === 0) for (const q of s.queue.splice(0)) this.asks.push(q), (s.ctx.request = this.asks.join("\n")), this.messages.push({ role: "user", content: "[Tin nhắn mới của người dùng, gửi khi bạn đang làm việc. Hãy tính đến nó ngay từ bước này]\n" + q });
+        if (this.depth === 0) for (const q of s.queue.splice(0)) this.asks.push(q), (this.askOnly = false), (s.ctx.request = this.asks.join("\n")), this.messages.push({ role: "user", content: "[Tin nhắn mới của người dùng, gửi khi bạn đang làm việc. Hãy tính đến nó ngay từ bước này]\n" + q });
         if (maxSteps >= 10 && maxSteps - step === Math.max(3, Math.floor(maxSteps * 0.15))) this.messages.push({ role: "user", content: `[Hệ thống] Chỉ còn ${maxSteps - step} bước trong lượt này. Hãy ưu tiên hoàn thành phần quan trọng nhất, rồi tóm tắt: đã làm gì và còn thiếu gì.` });
         // chống "quên việc chính": sa vào sửa một lỗi phụ nhiều bước thì mô hình mất mục tiêu ban đầu (người dùng phản ánh). Nhắc lại ĐÚNG câu giao việc
         // + danh sách việc cần làm: định kỳ mỗi 8 bước, hoặc sớm hơn khi các lệnh gần nhất liên tiếp lỗi.
@@ -2019,6 +2028,11 @@ export class Agent {
       const out = `Lỗi: \`${copied}\` là dấu vết hệ thống để lại khi lược bớt lịch sử, KHÔNG phải nội dung thật (ghi vào sẽ xoá mất tệp). Hãy read_file${p} để lấy nội dung thật rồi chép đúng, hoặc viết lại đầy đủ.`;
       this.done(tc, name, false, out, "bad_args");
       return out;
+    }
+
+    if (this.askOnly && tool.kind === "edit") {
+      this.askOnly = false; // chỉ nhắc một lần: đoán sai thì agent gọi lại là được
+      return "[Hệ thống] CHƯA chạy, chưa có tệp nào thay đổi: người dùng chỉ đang HỎI, chưa nhờ tạo hay sửa tệp. Hãy trả lời câu hỏi đầy đủ ngay trong khung chat; nếu một tệp sẽ có ích thì đề nghị ở câu cuối. Chỉ khi người dùng thật sự đã nhờ làm tệp thì gọi lại công cụ.";
     }
 
     // xin quyền

@@ -29,8 +29,31 @@ const FOLLOWUP_RE = /^(ok|oke|okay|vang|da|duoc|duoc roi|dung roi|dong y|tiep tu
 /** Người dùng nói kết quả trước chưa đạt (chỉ có nghĩa từ lượt thứ hai của cuộc trò chuyện). */
 const REDO_RE = /\b(van (con |bi |lai )?(loi|sai|khong|nhu cu|vay|the)|chua (dung|duoc|xong|hien|chay|on|dep)|khong (dung|duoc|chay|hien|on|phai)|sai roi|lam lai|sua lai|lai loi|lai sai|van chua|khong thay (gi|doi)|khong co gi|y toi la|khong phai (y|nhu))/;
 
+/** Đầu phần nội dung tệp đính kèm bằng @, nối sau câu người dùng gõ. */
+export const ATTACH_MARK = "\n\n[Nội dung các tệp được đính kèm bằng @";
+/** Chỉ phần người dùng gõ: chữ trong tệp đính kèm ("kế hoạch", "sửa", "tạo") không nói lên họ muốn gì. */
+export const typedText = (text: string): string => {
+  const i = text.indexOf(ATTACH_MARK);
+  return i < 0 ? text : text.slice(0, i);
+};
+
+const ASK_RE = /\?|\b(la gi|nghia la|the nao|ra sao|lam sao|tai sao|vi sao|bao nhieu|may (gio|ngay|nguoi|cai)|khi nao|o dau|dung khong|phai khong|co (nen|can|phai)|nen (lam|dung|chon) gi|khac (nhau|gi)|what|why|how|when|which|where|who|is it|should i)\b|^sao\b/;
+/** Động từ nhờ làm ra hoặc thay đổi thứ gì đó. "làm sao", "làm gì" không phải là nhờ làm; bỏ dấu thì "vẽ" trùng "về", "nén" trùng "nên", nên các từ ấy phải có chữ theo sau. */
+const DO_RE = /\b(tao|soan|viet|sua|them|xoa|doi|thay|chinh|lap|xuat|chuyen|dich|gop|cap nhat|bo sung|rut gon|tom tat|tong hop|thong ke|kiem tra|ra soat|sap xep|dinh dang|thiet ke|xay dung|trien khai|nang cap|luu|gui|(ve|cai|don|dien|tinh|tach|chen|nen|in|chay) (giup|ho|cho|lai|tong|ra|vao|mot|them|thu|di)|cai dat|create|make|write|build|add|fix|edit|update|change|remove|delete|generate|convert|translate|run|install|draft|summari[sz]e)\b|\blam (?!sao|gi|viec|the nao|nhu the nao)/;
+/**
+ * Người dùng CHỈ HỎI, không nhờ làm: có dấu hiệu câu hỏi và không có động từ nhờ làm nào. Cố ý chặt: thà bỏ sót (coi là việc) còn hơn chặn nhầm.
+ * Dùng để không tự tạo, sửa tệp khi được hỏi "Pivot table là gì?".
+ */
+export function asksOnly(text: string): boolean {
+  const t = text.trim();
+  if (!t || t.startsWith("/")) return false;
+  const f = fold(t.replace(/(^|\s)@\S+/g, " ").replace(/"[^"\n]*"|“[^”\n]*”/g, " ")).replace(/\s+/g, " ").trim();
+  if (f.length > 400) return false; // yêu cầu dài thường có việc phải làm
+  return ASK_RE.test(f) && !DO_RE.test(f);
+}
+
 export function classifyPrompt(text: string): { kind: TaskKind; redoCue: boolean } {
-  const f = fold(String(text ?? "")).slice(0, 2000);
+  const f = fold(typedText(String(text ?? ""))).slice(0, 2000);
   let kind: TaskKind = "other";
   const words = f.trim().split(/\s+/).filter(Boolean).length;
   if (words <= 6 && FOLLOWUP_RE.test(f.trim())) kind = "followup"; // trước các luật khác: "làm tiếp đi" không phải "tạo mới"

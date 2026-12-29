@@ -43,7 +43,7 @@ export async function runChat(t: ChatCase, base: string, conn: ChatConn, o: { ro
   let cur: ChatTurn | null = null, end = () => {}, total = 0;
   ctl.onEvent((e: SessionEvent) => {
     if (e.type === "permission") {
-      if (e.request.kind === "question") cur?.asked.push(JSON.stringify(e.request.args ?? {}).slice(0, 900));
+      if (e.request.kind === "question") cur?.asked.push(JSON.stringify(e.request.questions ?? e.request.args ?? {}).slice(0, 900));
       ctl.respondPermission(e.request.id, { allow: true });
     } else if (e.type === "tool_start" && e.depth === 0) cur?.tools.push(`${e.name}: ${e.summary.slice(0, 120)}`);
     else if (e.type === "tool_result" && e.depth === 0 && !e.ok) cur?.tools.push(`  ✗ ${e.output.replace(/\s+/g, " ").slice(0, 160)}`);
