@@ -2134,7 +2134,11 @@ export class Agent {
       return out;
     }
 
-    if (/^(find_in_documents|grep|glob|list_dir)$/.test(name)) this.searched = true;
+    // tìm trong đúng một tệp (hay chỉ xem danh sách tệp) chưa phải là tìm cả thư mục: câu "tài liệu không có" vẫn có thể sai vì tệp bên cạnh
+    if (name === "find_in_documents" || name === "grep") {
+      if (/\.[A-Za-z0-9]{1,5}$/.test(String(args.path ?? ""))) this.readOn = true;
+      else this.searched = true;
+    }
     if (name === "read_document" && Number(args.offset) > 0) this.readOn = true;
     if (this.askOnly && tool.kind === "edit") {
       this.askOnly = false; // chỉ nhắc một lần: đoán sai thì agent gọi lại là được

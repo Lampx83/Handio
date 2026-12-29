@@ -146,6 +146,9 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     const a = await makeController([{ calls: [{ name: "find_in_documents", args: { query: "điện thoại" } }] }, { text: "Các tài liệu không nêu số điện thoại." }], { env: env(), profile: "work" });
     await a.c.send("@ke-hoach.md số điện thoại diễn giả?");
     expect(nudges(a.llm)).toHaveLength(0);
+    const one = await makeController([{ calls: [{ name: "grep", args: { pattern: "diễn giả", path: "quy-che.md" } }] }, { text: "Tài liệu không nêu." }, { text: "Có 3 diễn giả." }], { env: env(), profile: "work" });
+    await one.c.send("@quy-che.md hội thảo có mấy diễn giả?");
+    expect(nudges(one.llm)[0]).toContain("[[ke-hoach.md|đoạn 1]] Có 3 diễn giả."); // chỉ tìm trong tệp đang mở thì chưa tính là đã tìm
     const b = await makeController([{ text: "Tài liệu không nêu." }], { env: env(), profile: "work" });
     await b.c.send("@ke-hoach.md số điện thoại diễn giả?");
     expect(b.llm.calls).toHaveLength(2);
