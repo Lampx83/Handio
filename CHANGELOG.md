@@ -5,17 +5,37 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 
 ## [Chưa phát hành]
 
+## [0.9.0] - 2026-12-30
+
 ### Thêm
 - **Agent tự suy luận khi việc khó**: trước khi tạo, sửa hay tra cứu một việc thật sự, hoặc khi đang kẹt vì lỗi, agent nghĩ trước rồi mới làm. Câu ngắn vẫn trả lời ngay. Đổi bằng `/effort auto`, `/effort high` (luôn nghĩ kỹ), `/effort low` (tắt).
 - **Soát lại độc lập trước khi báo xong**: kết quả được đối chiếu với yêu cầu gốc bằng một lượt riêng; thiếu mục, sai số, sót ràng buộc thì agent sửa rồi mới báo.
 - **Tab Work: tính trên bảng bằng công cụ**: tổng, trung bình, đếm, nhỏ nhất, lớn nhất theo nhóm và điều kiện từ tệp CSV hoặc Excel, không còn cộng nhẩm.
 - **Tìm được bên trong Word, Excel, PowerPoint, PDF** bằng cùng công cụ tìm kiếm, gom một lần mọi đoạn cần tìm của tài liệu dài.
 - **Trang trí ngày lễ (bản web)**: dịp Noel, Tết, 8/3, 2/9, Trung thu và 20/11, màn hình bắt đầu có trang trí và một thiệp chúc. Noel này màn hình bắt đầu khoác áo đỏ, có chút tuyết ở thanh trên; chữ N ngồi xe trượt, bấm vào để mở thiệp. Trang giới thiệu cũng khoác áo đỏ tới hết 1/1. Vào cuộc trò chuyện là tự ẩn; không thích thì bấm **Tắt trang trí** trên thiệp.
+- **Góp ý qua Feedback Hub (bản web, tuỳ chọn)**: khi quản trị bật, nút **Góp ý** mở hộp góp ý dùng chung của hub để đội phát triển đọc, trả lời và theo dõi. Chưa bật thì giữ nguyên hộp góp ý hiện tại; bản máy tính chưa đổi.
+- **Tab Code: agent nhìn được giao diện thật**: khi kiểm tra trang, agent có thể chụp ảnh sau khi bấm thử và xem ảnh đó (bản cài máy tính), không cần bạn chụp màn hình gửi.
+- **Nút DESIGN.md trên khung xem trước Design**: có tệp thì mở để xem, sửa; chưa có thì nhờ agent tạo (như gõ `/designmd`).
+- **Chỉ vào để sửa nhiều chỗ một lần**: chọn một phần, gõ yêu cầu, bấm **+ Ghi chú**, chọn tiếp phần khác… rồi **Gửi** một lần. Mỗi ghi chú có số thứ tự trên bản xem trước, bỏ từng cái được; tối đa 8 ghi chú mỗi lần.
+- **Tab Code: chạy lệnh trong container Docker** (Desktop, tuỳ chọn): bật ở Cài đặt → Quyền → "Chạy lệnh trong container Docker". Lệnh của agent chỉ thấy thư mục dự án, không thấy phần còn lại của máy, không chạy bằng quyền quản trị, mặc định không ra mạng. Bật "Cho ra mạng" để cài gói (npm/pip, có cache riêng cho từng dự án) và đặt "Cổng xem trước" (ví dụ 5173) để mở web đang chạy trong container. Cần Docker Desktop; Docker không chạy thì lệnh chạy như cũ và ứng dụng báo rõ. Quản trị viên có thể bắt buộc dùng container (`requireContainer` trong `policy.json`).
+- **Container có cả Node và Python**: ảnh mặc định `node:22-bookworm` (Node 22, Python 3, gcc, git). Agent tự tạo `.venv` và cài pip khi bạn bật "Cho ra mạng". Ảnh chưa có trên máy thì bấm **Tải ảnh** (~400 MB) trong Cài đặt → Quyền, có tiến độ; ứng dụng không tự tải ngầm.
+- **Xoá cache container** (Cài đặt → Quyền): xem dung lượng cache npm/pip của dự án đang mở và của mọi dự án, xoá cache dự án này, xoá tất cả, hoặc dọn cache của dự án đã bỏ khỏi danh sách. Chỉ xoá cache do ứng dụng tạo.
+- **Tác vụ định kỳ làm được nhiều hơn** (nút ⏰): thêm lịch **một lần** vào ngày giờ định sẵn; bản Desktop chạy được cả dự án chưa mở; mỗi lần chạy được lưu thành cuộc trò chuyện "⏰ tên" để xem lại hoặc nhắn tiếp; thông báo của hệ thống khi xong/lỗi (tắt được); xem lần tới/lần trước, dừng giữa chừng và hoàn tác một lần chạy.
+- **Tác vụ định kỳ chạy cả khi đóng cửa sổ** (Desktop, tuỳ chọn): tích "Giữ chạy nền khi đóng cửa sổ" trong hộp ⏰. Đóng cửa sổ thì ứng dụng thu xuống khay (macOS: thanh menu, ẩn khỏi Dock), chỉ khi có tác vụ đang bật. Menu ở biểu tượng: mở lại, tác vụ kế tiếp, tạm dừng tác vụ, **Thoát hẳn**. Có thêm "Mở cùng máy" (ẩn ở khay). Mặc định tắt cả hai. Phiên đăng nhập hết hạn thì tác vụ không chạy và ứng dụng báo để bạn đăng nhập lại.
+- **Nhóm người dùng tuỳ tạo** (quản trị viên): gán email hoặc tài khoản vào nhóm như một lớp học hay nhóm giảng viên, rồi đặt riêng cho nhóm hạn mức token/ngày, tab được dùng, mô hình được dùng và hạn mức token riêng cho từng tab. Sửa ngay trên trang quản trị *Hạn mức* (dán cả danh sách email) hoặc bằng `quota.sh group`, có hiệu lực từ yêu cầu kế tiếp. Trang này cũng hiện cấu hình theo bậc, và trang quản trị đếm số yêu cầu bị từ chối theo lý do. Chưa tạo nhóm nào thì mọi thứ như cũ.
 
 ### Thay đổi
 - **Hỏi thì được trả lời ngay**: hỏi “Pivot table là gì?” hay “làm sao để…” thì agent giải thích trong khung chat, không tự tạo hay sửa tệp khi bạn chưa nhờ.
 - **Tệp đang mở không còn bó câu trả lời**: hỏi kiến thức chung vẫn được trả lời đầy đủ; hỏi điều nằm ở tệp khác trong thư mục thì agent tự tìm.
 - **Cửa sổ ngữ cảnh theo máy chủ**: máy chủ cho dài hơn thì agent nhớ được nhiều hơn trong một cuộc trò chuyện, không cần chỉnh Cài đặt.
+- **Chính sách quyền riêng tư: số liệu kỹ thuật được lưu lâu dài** để cải tiến ứng dụng và nghiên cứu của Trường, thay vì tự xoá sau 90 ngày; áp dụng cả số liệu đã thu trước đó. Số liệu này vẫn không có nội dung hội thoại, tên tệp, email hay IP. Tắt được ở Cài đặt, ô "Gửi số liệu lỗi".
+- **Trang giới thiệu, hướng dẫn, nhật ký thay đổi và quyền riêng tư có giao diện mới**: thanh trên gọn và luôn hiện khi cuộn, nút **Tải bản cài** / **Mở bản web** ngay đầu trang, mục Tải về chia theo macOS, Windows, bản web, phần bảo mật và đăng nhập tài khoản trường. Trang hướng dẫn, nhật ký thay đổi, quyền riêng tư dùng chung một khung, có mục lục bên cạnh trên màn rộng. Tự đổi sáng/tối theo máy, đọc tốt trên điện thoại.
+- **Giao diện mới, gọn và hiện đại hơn** (web và Desktop): chuyển tab Work/Code/Design dạng nút gạt có biểu tượng; thanh bên, khung trò chuyện, khối công cụ, khối mã, bảng, ô nhập và hộp thoại đồng bộ màu xanh NEU, bo góc và đổ bóng nhẹ; biểu tượng nét mảnh thay cho emoji; màn hình chào có thẻ gợi ý theo từng tab. Chế độ tối rõ hơn, viền focus dễ thấy khi dùng bàn phím, điện thoại không còn tràn thanh trên.
+- **Chỉ vào để sửa riêng tư hơn**: phần trích từ thiết kế gửi cho agent nay tự che giá trị ô nhập (kể cả mật khẩu), chữ trong ô nhập nhiều dòng, dữ liệu nhúng dài, chú thích ẩn và token/mật khẩu trong đường dẫn.
+- **Thông báo rõ khi nhóm của bạn không được dùng mô hình đang chọn** hoặc đã hết hạn mức riêng của một tab (các tab khác vẫn dùng được), thay vì báo lỗi key chung chung.
+- **Chỉ hiện mô hình bạn được dùng**: danh sách mô hình ở Cài đặt và nút chọn mô hình chỉ còn mô hình nhóm của bạn được phép. Không còn mô hình nào thì nút **Kiểm tra** báo rõ để liên hệ quản trị viên. Chưa giới hạn mô hình thì như cũ.
+- **Trang quản trị mới gọn hơn** (quản trị viên): thanh trên cùng chuyển nhanh giữa Tổng quan, Tài khoản, Hạn mức, Góp ý, Chia sẻ, Dữ liệu và Báo cáo chất lượng; thẻ số đầu trang; chọn khoảng 1/3/7/30/90 ngày bằng nhóm nút; bảng có tiêu đề cố định khi cuộn, số căn phải, báo rõ khi trống; thông báo thành công/lỗi có màu riêng; biểu đồ cùng bảng màu, sáng/tối theo máy. Ô lọc bảng người dùng ở trang Tổng quan nay hiện ra (trước bị ẩn).
+- **Một lượt làm việc không còn âm thầm ăn hết hạn mức token trong ngày**: lượt dùng tới 1/4 hạn mức thì bạn được báo và agent được nhắc làm cho xong phần chính; tới một nửa thì agent dừng, tóm tắt đã làm gì, còn gì, và bạn gõ "tiếp tục" nếu muốn làm tiếp.
 
 ### Sửa
 - **Mở trang dịp lễ không còn nháy màu xanh rồi mới sang đỏ** (bản web): màu lễ có ngay từ đầu; đã tắt trang trí thì giữ màu thường ngay từ đầu.
@@ -34,32 +54,6 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 - **Đếm từ bằng máy**: yêu cầu “khoảng 200 từ”, “đúng 3 mục” được kiểm bằng số đo thật.
 - **Báo đúng tệp đã tạo**: agent không còn báo "đã tạo" một tệp không có thật, và không lưu nhầm vào thư mục con lồng nhau.
 - Mở nhầm Word, Excel, PowerPoint, PDF bằng công cụ đọc văn bản thì nay đọc luôn, không báo lỗi.
-
-## [0.9.0] - 2026-12-23
-
-### Thêm
-- **Góp ý qua Feedback Hub (bản web, tuỳ chọn)**: khi quản trị bật, nút **Góp ý** mở hộp góp ý dùng chung của hub để đội phát triển đọc, trả lời và theo dõi. Chưa bật thì giữ nguyên hộp góp ý hiện tại; bản máy tính chưa đổi.
-- **Tab Code: agent nhìn được giao diện thật**: khi kiểm tra trang, agent có thể chụp ảnh sau khi bấm thử và xem ảnh đó (bản cài máy tính), không cần bạn chụp màn hình gửi.
-- **Nút DESIGN.md trên khung xem trước Design**: có tệp thì mở để xem, sửa; chưa có thì nhờ agent tạo (như gõ `/designmd`).
-- **Chỉ vào để sửa nhiều chỗ một lần**: chọn một phần, gõ yêu cầu, bấm **+ Ghi chú**, chọn tiếp phần khác… rồi **Gửi** một lần. Mỗi ghi chú có số thứ tự trên bản xem trước, bỏ từng cái được; tối đa 8 ghi chú mỗi lần.
-- **Tab Code: chạy lệnh trong container Docker** (Desktop, tuỳ chọn): bật ở Cài đặt → Quyền → "Chạy lệnh trong container Docker". Lệnh của agent chỉ thấy thư mục dự án, không thấy phần còn lại của máy, không chạy bằng quyền quản trị, mặc định không ra mạng. Bật "Cho ra mạng" để cài gói (npm/pip, có cache riêng cho từng dự án) và đặt "Cổng xem trước" (ví dụ 5173) để mở web đang chạy trong container. Cần Docker Desktop; Docker không chạy thì lệnh chạy như cũ và ứng dụng báo rõ. Quản trị viên có thể bắt buộc dùng container (`requireContainer` trong `policy.json`).
-- **Container có cả Node và Python**: ảnh mặc định `node:22-bookworm` (Node 22, Python 3, gcc, git). Agent tự tạo `.venv` và cài pip khi bạn bật "Cho ra mạng". Ảnh chưa có trên máy thì bấm **Tải ảnh** (~400 MB) trong Cài đặt → Quyền, có tiến độ; ứng dụng không tự tải ngầm.
-- **Xoá cache container** (Cài đặt → Quyền): xem dung lượng cache npm/pip của dự án đang mở và của mọi dự án, xoá cache dự án này, xoá tất cả, hoặc dọn cache của dự án đã bỏ khỏi danh sách. Chỉ xoá cache do ứng dụng tạo.
-- **Tác vụ định kỳ làm được nhiều hơn** (nút ⏰): thêm lịch **một lần** vào ngày giờ định sẵn; bản Desktop chạy được cả dự án chưa mở; mỗi lần chạy được lưu thành cuộc trò chuyện "⏰ tên" để xem lại hoặc nhắn tiếp; thông báo của hệ thống khi xong/lỗi (tắt được); xem lần tới/lần trước, dừng giữa chừng và hoàn tác một lần chạy.
-- **Tác vụ định kỳ chạy cả khi đóng cửa sổ** (Desktop, tuỳ chọn): tích "Giữ chạy nền khi đóng cửa sổ" trong hộp ⏰. Đóng cửa sổ thì ứng dụng thu xuống khay (macOS: thanh menu, ẩn khỏi Dock), chỉ khi có tác vụ đang bật. Menu ở biểu tượng: mở lại, tác vụ kế tiếp, tạm dừng tác vụ, **Thoát hẳn**. Có thêm "Mở cùng máy" (ẩn ở khay). Mặc định tắt cả hai. Phiên đăng nhập hết hạn thì tác vụ không chạy và ứng dụng báo để bạn đăng nhập lại.
-- **Nhóm người dùng tuỳ tạo** (quản trị viên): gán email hoặc tài khoản vào nhóm như một lớp học hay nhóm giảng viên, rồi đặt riêng cho nhóm hạn mức token/ngày, tab được dùng, mô hình được dùng và hạn mức token riêng cho từng tab. Sửa ngay trên trang quản trị *Hạn mức* (dán cả danh sách email) hoặc bằng `quota.sh group`, có hiệu lực từ yêu cầu kế tiếp. Trang này cũng hiện cấu hình theo bậc, và trang quản trị đếm số yêu cầu bị từ chối theo lý do. Chưa tạo nhóm nào thì mọi thứ như cũ.
-
-### Thay đổi
-- **Chính sách quyền riêng tư: số liệu kỹ thuật được lưu lâu dài** để cải tiến ứng dụng và nghiên cứu của Trường, thay vì tự xoá sau 90 ngày; áp dụng cả số liệu đã thu trước đó. Số liệu này vẫn không có nội dung hội thoại, tên tệp, email hay IP. Tắt được ở Cài đặt, ô "Gửi số liệu lỗi".
-- **Trang giới thiệu, hướng dẫn, nhật ký thay đổi và quyền riêng tư có giao diện mới**: thanh trên gọn và luôn hiện khi cuộn, nút **Tải bản cài** / **Mở bản web** ngay đầu trang, mục Tải về chia theo macOS, Windows, bản web, phần bảo mật và đăng nhập tài khoản trường. Trang hướng dẫn, nhật ký thay đổi, quyền riêng tư dùng chung một khung, có mục lục bên cạnh trên màn rộng. Tự đổi sáng/tối theo máy, đọc tốt trên điện thoại.
-- **Giao diện mới, gọn và hiện đại hơn** (web và Desktop): chuyển tab Work/Code/Design dạng nút gạt có biểu tượng; thanh bên, khung trò chuyện, khối công cụ, khối mã, bảng, ô nhập và hộp thoại đồng bộ màu xanh NEU, bo góc và đổ bóng nhẹ; biểu tượng nét mảnh thay cho emoji; màn hình chào có thẻ gợi ý theo từng tab. Chế độ tối rõ hơn, viền focus dễ thấy khi dùng bàn phím, điện thoại không còn tràn thanh trên.
-- **Chỉ vào để sửa riêng tư hơn**: phần trích từ thiết kế gửi cho agent nay tự che giá trị ô nhập (kể cả mật khẩu), chữ trong ô nhập nhiều dòng, dữ liệu nhúng dài, chú thích ẩn và token/mật khẩu trong đường dẫn.
-- **Thông báo rõ khi nhóm của bạn không được dùng mô hình đang chọn** hoặc đã hết hạn mức riêng của một tab (các tab khác vẫn dùng được), thay vì báo lỗi key chung chung.
-- **Chỉ hiện mô hình bạn được dùng**: danh sách mô hình ở Cài đặt và nút chọn mô hình chỉ còn mô hình nhóm của bạn được phép. Không còn mô hình nào thì nút **Kiểm tra** báo rõ để liên hệ quản trị viên. Chưa giới hạn mô hình thì như cũ.
-- **Trang quản trị mới gọn hơn** (quản trị viên): thanh trên cùng chuyển nhanh giữa Tổng quan, Tài khoản, Hạn mức, Góp ý, Chia sẻ, Dữ liệu và Báo cáo chất lượng; thẻ số đầu trang; chọn khoảng 1/3/7/30/90 ngày bằng nhóm nút; bảng có tiêu đề cố định khi cuộn, số căn phải, báo rõ khi trống; thông báo thành công/lỗi có màu riêng; biểu đồ cùng bảng màu, sáng/tối theo máy. Ô lọc bảng người dùng ở trang Tổng quan nay hiện ra (trước bị ẩn).
-- **Một lượt làm việc không còn âm thầm ăn hết hạn mức token trong ngày**: lượt dùng tới 1/4 hạn mức thì bạn được báo và agent được nhắc làm cho xong phần chính; tới một nửa thì agent dừng, tóm tắt đã làm gì, còn gì, và bạn gõ "tiếp tục" nếu muốn làm tiếp.
-
-### Sửa
 - **Bản web mở ở hai tab không còn ghi đè mất tệp của nhau**: tab mở sau báo rõ là thay đổi ở đó sẽ không được lưu. Trình duyệt hết chỗ hoặc không đọc được dữ liệu đã lưu cũng được báo ngay, thay vì im lặng.
 - **Nạp lại cửa sổ (đăng nhập lại, đóng rồi mở) không còn mất cuộc trò chuyện đang mở**: hội thoại, việc đang chạy và yêu cầu duyệt đang chờ hiện lại đầy đủ.
 - **Mất mạng không còn làm bạn bị đăng xuất** (Desktop): chỉ khi máy chủ từ chối phiên thì mới phải đăng nhập lại.
