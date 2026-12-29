@@ -18,7 +18,7 @@ for (const f of ["index.html", "manifest.webmanifest", "icon-192.png", "icon-512
 // script riêng của nơi triển khai (đường dẫn tính từ gốc kho), ví dụ trang trí ngày lễ của Trường: deploy/web-extra/le-hoi.js
 const cssOf = (f) => "../../" + f.replace(/\.js$/, ".css");
 const extra = process.env.NEU_WEB_EXTRA_SCRIPT;
-for (const f of extraFiles(extra)) for (const src of ["../../" + f, cssOf(f)]) if (src.endsWith(".js") || fs.existsSync(src)) fs.copyFileSync(src, "dist/" + src.split("/").pop());
+for (const { file: f } of extraFiles(extra)) for (const src of ["../../" + f, cssOf(f)]) if (src.endsWith(".js") || fs.existsSync(src)) fs.copyFileSync(src, "dist/" + src.split("/").pop());
 if (extra) fs.writeFileSync("dist/index.html", withExtraScript(fs.readFileSync("index.html", "utf8"), extra, (f) => fs.existsSync(cssOf(f))));
 // gói mở rộng của tổ chức (packs/ hoặc NEU_PACKS_DIR): bản web đọc packs.json lúc mở
 writePacksJson("dist/packs.json");

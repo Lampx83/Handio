@@ -1,2 +1,17 @@
 /* Chỉ trang trí ở màn hình bắt đầu: đang trò chuyện, soạn mã hay thiết kế thì ẩn. */
 body:not(:has(.panel:not([hidden]) .welcome)) #le-hoi-root { display: none; }
+
+/* Màu theo dịp: le-hoi-som.js gắn data-mua lên <html> trước lần vẽ đầu nên không nháy màu gốc; tắt trang trí thì dấu được gỡ.
+   Áo đỏ Noel: chỉ đổi biến màu, chỉ ở màn hình bắt đầu; vào cuộc trò chuyện là về xanh NEU. Dịp khác thêm khối tương tự. */
+@media screen {
+  html[data-mua="noel"]:has(.panel:not([hidden]) .welcome) { --bg:#fbf7f5; --accent:#b3202c; --accent-hover:#8a1620; --accent-fg:#ffffff; --accent-soft:#fdeeee; --err:#8a4300; --err-soft:#fff0df; --mode-bypass:#8a4300; }
+  html[data-mua="noel"]:has(.panel:not([hidden]) .welcome) .topbar { background:#8f1824; border-color:#741019; }
+  /* chỉ đổi trên nút và tab của thanh đầu trang, bảng chọn thả xuống giữ màu thường */
+  html[data-mua="noel"]:has(.panel:not([hidden]) .welcome) .topbar :is(.brand, .tabs, .iconbtn, .btn) { --text:#ffffff; --muted:#ffdcd9; --raise:#b3202c; --panel:#8f1824; --panel2:#741019; --border:#ad4650; --border-strong:#d07a80; --hover:rgb(255 255 255/.12); --accent:#ffd66b; --accent-fg:#4a0d15; --accent-soft:#6b0f18; }
+  html[data-mua="noel"][data-theme="dark"]:has(.panel:not([hidden]) .welcome) { --bg:#140e10; --accent:#f58a8a; --accent-hover:#ffa3a1; --accent-fg:#2a0a0d; --accent-soft:#3a1a1f; --err:#ffb066; --err-soft:#35220f; --mode-bypass:#ffb066; }
+  html[data-mua="noel"][data-theme="dark"]:has(.panel:not([hidden]) .welcome) .topbar { background:#5c0f19; }
+}
+@media screen and (prefers-color-scheme: dark) {
+  html[data-mua="noel"]:not([data-theme="light"]):has(.panel:not([hidden]) .welcome) { --bg:#140e10; --accent:#f58a8a; --accent-hover:#ffa3a1; --accent-fg:#2a0a0d; --accent-soft:#3a1a1f; --err:#ffb066; --err-soft:#35220f; --mode-bypass:#ffb066; }
+  html[data-mua="noel"]:not([data-theme="light"]):has(.panel:not([hidden]) .welcome) .topbar { background:#5c0f19; }
+}

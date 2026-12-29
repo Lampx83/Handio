@@ -18,6 +18,7 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 - **Cửa sổ ngữ cảnh theo máy chủ**: máy chủ cho dài hơn thì agent nhớ được nhiều hơn trong một cuộc trò chuyện, không cần chỉnh Cài đặt.
 
 ### Sửa
+- **Mở trang dịp lễ không còn nháy màu xanh rồi mới sang đỏ** (bản web): màu lễ có ngay từ đầu; đã tắt trang trí thì giữ màu thường ngay từ đầu.
 - Agent không còn báo "Đã sửa" khi chưa có tệp nào thay đổi: bị nhắc và làm thật rồi mới báo.
 - **Tạo văn bản Word có chữ ký thiếu chức danh** không còn báo lỗi.
 - **Phần trăm, tổng và phép nhân ở tab Work tính bằng máy tính**; số không khớp với số liệu trong tệp thì agent tính lại trước khi trả lời.
