@@ -133,6 +133,16 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     await b.c.send("@ke-hoach.md số điện thoại diễn giả?");
     expect(b.llm.calls).toHaveLength(2);
   });
+  it("tài liệu dài mới xem phần đầu mà đã kết luận thì phải đọc tiếp; đã đọc tiếp thì thôi", async () => {
+    const long = new MemoryEnv("/ws", {});
+    await long.writeBytes("/ws/bien-ban.docx", await office.createDocx({ content: "Hạn nộp 25/01/2027.\n\n" + "Nội dung họp dài dòng của các tổ.\n\n".repeat(600) + "Lùi hạn sang 05/02/2027." }));
+    const a = await makeController([{ text: "Ngày 25/01/2027." }, { calls: [{ name: "read_document", args: { path: "bien-ban.docx", offset: 8000 } }] }, { text: "Ngày 05/02/2027." }], { env: long, profile: "work" });
+    await a.c.send("@bien-ban.docx chốt hạn nộp là ngày nào?");
+    expect(nudges(a.llm)[0]).toMatch(/mới xem \d+% của bien-ban\.docx/);
+    const b = await makeController([{ calls: [{ name: "find_in_documents", args: { query: "hạn" } }] }, { text: "Ngày 05/02/2027 [[bien-ban.docx|đoạn 602]]." }], { env: long, profile: "work" });
+    await b.c.send("@bien-ban.docx chốt hạn nộp là ngày nào?");
+    expect(nudges(b.llm)).toHaveLength(0);
+  });
   it("dẫn đoạn không có thật thì phải sửa", async () => {
     const { c, llm } = await makeController([{ text: "Nên đi tàu [[quy-che.md|đoạn 15]]." }, { text: "Gợi ý: nên đi tàu." }], { env: env(), profile: "work" });
     await c.send("@quy-che.md muốn giảm tiền công tác thì nên làm gì?");

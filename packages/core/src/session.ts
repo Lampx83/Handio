@@ -1323,6 +1323,10 @@ export class Agent {
   private answerChecked = false;
   /** Lượt này đã tìm ngoài tệp đang mở chưa. */
   private searched = false;
+  /** Lượt này đã đọc tiếp một tài liệu dài (có offset) chưa. */
+  private readOn = false;
+  /** Tin nhắn mở đầu lượt. */
+  private turnMsg: ChatMessage = { role: "user", content: "" };
   private clean = false;
   private reviewedAt = 0;
   /** Lần soát thứ hai còn nêu lỗi: agent sửa thêm một lần, không soát nữa mà báo người dùng những chỗ nên xem lại. */
@@ -1436,7 +1440,10 @@ export class Agent {
     if (odd.length) why.push(`Số không khớp phép tính nào từ số liệu nguồn: ${odd.join(", ")}. Tính lại từng số bằng calc hoặc table_stats, đừng tính nhẩm.`);
     const loose = this.question ? unsourced(reply, sources).filter((x) => !odd.includes(x)) : [];
     if (loose.length) why.push(`Không thấy trong nguồn nào: ${loose.join(", ")}. ${this.searched ? "" : "Nếu người dùng hỏi quy định hay hạn của đơn vị họ thì tìm trong thư mục trước (find_in_documents). "}Điều bạn chỉ nhớ thì không được nêu như sự thật: bỏ con số, ngày, số hiệu ấy và nói rõ chưa tra được, cần xem văn bản nào hoặc hỏi ai; không gắn trích dẫn tài liệu của người dùng cho nó.`);
-    if (!this.searched && saysMissing(reply)) {
+    // tài liệu dài chỉ mới có phần đầu trong ngữ cảnh: chưa đọc tiếp hay tìm thì mọi kết luận về nó đều có thể đã bị sửa ở phần sau
+    const half = this.question && !this.searched && !this.readOn ? /<file path="([^"\n]+)">\n(?:(?!<\/file>)[\s\S])*?⚠ MỚI ĐỌC (\d+)%/.exec(text(this.turnMsg)) : null;
+    if (half) why.unshift(`Bạn mới xem ${half[2]}% của ${half[1]} mà đã kết luận. Hãy read_document tệp ấy với offset đã ghi cho tới hết (hoặc find_in_documents các từ khoá của câu hỏi), xem phần sau có sửa đổi gì không, rồi mới trả lời.`);
+    if (!half && !this.searched && saysMissing(reply)) {
       const others = await s.otherFiles([]);
       if (others) why.push(`Bạn nói tài liệu không có điều được hỏi nhưng chưa tìm ở các tệp khác.${others.replace("\n", " ")} Hãy tìm bằng find_in_documents với 2–3 từ khoá của câu hỏi, đọc tệp có vẻ đúng, rồi mới kết luận. Phần kiến thức chung trong câu trả lời thì giữ.`);
     }
@@ -1601,6 +1608,7 @@ export class Agent {
     this.asks = [userText];
     if (this.depth === 0) s.ctx.request = userText;
     this.messages.push(userMsg);
+    this.turnMsg = userMsg;
     if (this.depth === 0) s.beginTurn(userMsg);
     let stopRetries = 0;
     // Hạn mức bước là CHẶN AN TOÀN chống chạy vô hạn, không phải điểm dừng để người dùng gõ "tiếp tục": tác tử chính được tới 3 lần
@@ -1620,7 +1628,7 @@ export class Agent {
     const cls = classifyPrompt(userText);
     this.task = { kind: cls.kind, redo: cls.redoCue && this.messages.length > 1, chars: typedText(userText).length, counts: COUNT_RE.test(typedText(userText)) };
     this.askOnly = this.question = this.depth === 0 && asksOnly(typedText(userText));
-    this.answerChecked = this.searched = false;
+    this.answerChecked = this.searched = this.readOn = false;
     this.firstCall = true;
     this.fixing = this.skipThink = false;
     this.autoThinks = this.failsInRow = 0;
@@ -2093,6 +2101,7 @@ export class Agent {
     }
 
     if (/^(find_in_documents|grep|glob|list_dir)$/.test(name)) this.searched = true;
+    if (name === "read_document" && Number(args.offset) > 0) this.readOn = true;
     if (this.askOnly && tool.kind === "edit") {
       this.askOnly = false; // chỉ nhắc một lần: đoán sai thì agent gọi lại là được
       return "[Hệ thống] CHƯA chạy, chưa có tệp nào thay đổi: người dùng chỉ đang HỎI, chưa nhờ tạo hay sửa tệp. Hãy trả lời câu hỏi đầy đủ ngay trong khung chat; nếu một tệp sẽ có ích thì đề nghị ở câu cuối. Chỉ khi người dùng thật sự đã nhờ làm tệp thì gọi lại công cụ.";
