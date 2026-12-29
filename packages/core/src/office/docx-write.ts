@@ -195,7 +195,7 @@ export async function createDocx(o: DocxOptions): Promise<Uint8Array> {
     const c = (text: string, bold = true, sz = 26) => new d.Paragraph({ alignment: d.AlignmentType.CENTER, spacing: { after: 0 }, keepNext: true, children: [new d.TextRun({ text, bold, size: sz })] });
     if (o.signature) {
       if (o.signature.on_behalf) sigPars.push(c(o.signature.on_behalf.toUpperCase()));
-      sigPars.push(c(o.signature.role.toUpperCase()));
+      if (o.signature.role) sigPars.push(c(String(o.signature.role).toUpperCase())); // mô hình đôi khi chỉ đưa tên người ký
       sigPars.push(...Array.from({ length: 4 }, () => c("", false)));
       if (o.signature.name) sigPars.push(c(o.signature.name));
     }

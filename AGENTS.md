@@ -26,7 +26,7 @@ Nền tảng chung: `Env` (MemoryEnv trên web / NodeEnv trên Desktop) cho mọ
 ```bash
 npm ci                         # cài từ package-lock (KHÔNG npm install bừa: làm trôi phiên bản)
 npm run typecheck              # tsc --noEmit toàn kho
-npx vitest run                 # kiểm thử TypeScript (~420 bài)
+npx vitest run                 # kiểm thử TypeScript (~1500 bài)
 npm run dev:web                # web ở localhost, có "Demo giả lập" không cần key
 npm run desktop                # chạy Electron từ mã nguồn
 npm run smoke                  # kiểm thử đầu-cuối bản Desktop (58 kiểm tra, mở cửa sổ Electron)
