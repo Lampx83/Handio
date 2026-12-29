@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Permissions, dangerousReason, isReadonlySegment, parseCommand, type ToolInfo } from "../src";
+import { gitMayRunCode, MemoryEnv, Permissions, dangerousReason, isReadonlySegment, parseCommand, type ToolInfo } from "../src";
 
 const ROOT = "/work/proj";
 const bash: ToolInfo = { name: "bash", kind: "exec", readonly: false };
@@ -240,5 +240,60 @@ describe("Windows (cmd.exe): không dùng luật nháy của sh", () => {
     for (const c of ["rd /s /q .", "rmdir /S /Q C:\\", "del /s /q *", "rd /s /q %USERPROFILE%", "rd /s /q ..", "echo 'a' & rd /q /s C:\\Users"]) expect(win(c, "bypass"), c).toBe("deny");
     expect(win("rd /s /q dist", "bypass")).toBe("allow");
     expect(win("echo a & git push origin main")).toBe("deny");
+  });
+});
+
+describe("rà soát 29/12: lệnh mất việc, đích viết khác, quy tắc nhớ quá rộng", () => {
+  it("xoá thư mục nhà hay dự án viết qua biến hoặc đường dẫn đầy đủ vẫn bị chặn", () => {
+    for (const c of ["rm -rf $HOME", 'rm -rf "$HOME"', "rm -rf ${HOME}/", "rm -rf $PWD", "/bin/rm -rf ~", "/bin/bash -c 'rm -rf /'"]) expect(dangerousReason(c, ROOT), c).not.toBeNull();
+    for (const c of ["echo $HOME", "/bin/rm x.txt", "rm -rf $HOMEX"]) expect(dangerousReason(c, ROOT), c).toBeNull();
+  });
+  it("chế độ tự động: hỏi trước khi git bỏ việc chưa lưu", () => {
+    for (const c of ["git restore src/a.ts", "git checkout a.ts", "git checkout -- src", "git checkout HEAD src", "git stash drop", "git stash clear", "git branch -D x", "git tag -d v1", "git restore --staged --worktree a"]) expect(decide(c, undefined, "auto"), c).toBe("ask");
+    for (const c of ["git checkout main", "git checkout -b sua/loi", "git switch x", "git restore --staged a.ts", "git stash", "git stash pop", "git branch moi", "git tag v1", "git add .", "git commit -m x"]) expect(decide(c, undefined, "auto"), c).toBe("allow");
+  });
+  it("chế độ tự động: chép đè tệp được bảo vệ phải hỏi, không phân biệt hoa thường", () => {
+    for (const c of ["cp x AGENTS.md", "mv x .git/hooks/pre-commit", "cp x ./.GIT/config", `cp x ${ROOT}/CLAUDE.md`, "cp hook .git"]) expect(decide(c, undefined, "auto"), c).toBe("ask");
+    expect(decide("cp a.ts b.ts", undefined, "auto")).toBe("allow");
+    expect(new Permissions({ allow: [], deny: [] }, "auto", ROOT).decide(edit, {}, { rel: ".Git/config", abs: ROOT + "/.Git/config" }).decision).toBe("ask");
+  });
+  it("'luôn cho phép' chỉ nhớ đúng việc vừa duyệt với lệnh chạy hay xoá được mọi thứ", () => {
+    const p = new Permissions({ allow: [], deny: [] }, "default", ROOT);
+    expect(p.remember(bash, { command: "python3 app.py --x" })).toBe("bash(python3 app.py *)");
+    expect(p.remember(bash, { command: "python3 -m pytest -q" })).toBe("bash(python3 -m pytest *)");
+    p.remember(bash, { command: "rm cu.txt" });
+    p.remember(bash, { command: "node -e 1" });
+    const d = (command: string) => p.decide(bash, { command }).decision;
+    for (const c of ["python3 app.py", "python3 -m pytest a", "rm cu.txt", "node -e 1"]) expect(d(c), c).toBe("allow");
+    for (const c of ["python3 -c x", "python3 khac.py", "rm quan-trong.docx", "node -e 2", "git push"]) expect(d(c), c).toBe("ask");
+    expect(p.remember(bash, { command: "rm *.log" })).toContain("một lần");
+  });
+});
+
+describe("kho git có cấu hình lạ thì lệnh git chỉ-đọc cũng hỏi", () => {
+  const usual = '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n[remote "origin"]\n\turl = https://example.org/a.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n';
+  const env = (files: Record<string, string>) => new MemoryEnv("/ws", files);
+  it("cấu hình thường gặp, Git LFS, husky: vẫn tự chạy", async () => {
+    expect(await gitMayRunCode(env({ "a.txt": "x" }))).toBe(false);
+    expect(await gitMayRunCode(env({ ".git/config": usual }))).toBe(false);
+    expect(await gitMayRunCode(env({ ".git/config": usual + '[filter "lfs"]\n\tclean = git-lfs clean -- %f\n\tprocess = git-lfs filter-process\n\trequired = true\n' }))).toBe(false);
+    expect(await gitMayRunCode(env({ ".git/config": usual.replace("bare = false", "bare = false\n\thooksPath = .husky/_") }))).toBe(false);
+  });
+  it.each([
+    ["mục ngoài danh sách", { ".git/config": usual + "[la]\n\tx = y\n" }],
+    ["khoá lạ trong mục quen", { ".git/config": usual.replace("bare = false", "bare = false\n\tkhoaLa = x") }],
+    ["nạp thêm tệp cấu hình", { ".git/config": usual + "[include]\n\tpath = ../x\n" }],
+    ["viết liền một dòng", { ".git/config": usual + "[la] x = y\n" }],
+    [".git là tệp", { ".git": "gitdir: x" }],
+    ["có kho con", { ".git/config": usual, ".git/modules/a/config": usual }],
+  ])("hỏi: %s", async (_t, files) => expect(await gitMayRunCode(env(files as Record<string, string>))).toBe(true));
+  it("quyết định quyền theo cờ", () => {
+    const p = new Permissions({ allow: [], deny: [] }, "default", ROOT);
+    expect(p.decide(bash, { command: "git status" }).decision).toBe("allow");
+    p.gitUntrusted = true;
+    expect(p.decide(bash, { command: "git status" }).decision).toBe("ask");
+    expect(p.decide(bash, { command: "ls" }).decision).toBe("allow");
+    p.setMode("auto");
+    expect(p.decide(bash, { command: "git status && ls" }).decision).toBe("ask");
   });
 });

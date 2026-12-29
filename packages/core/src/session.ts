@@ -7,6 +7,7 @@ import { THINK_AUTO, thinkBudget } from "./effort";
 import { REVIEW_SCHEMA, namedFiles, parseReview, reviewPrompt } from "./reviewer";
 import { extOf, formatSections, isOfficeFile, isReadableDocument, readDocumentSections } from "./office/readdoc";
 import { relatedLines } from "./office/tools";
+import { gitMayRunCode } from "./git-safe";
 import { askHint, claimsSearch, claimsEdit, keywords, lostTopic, offersForeign, offersToLook, lawNumbers, stateRates, oddFigures, saysMissing, unsourced, wrongPeriod } from "./answer-check";
 import { badCitations } from "./work-ctl";
 import { ATTACH_MARK, asksOnly, classifyPrompt, typedText, type TaskKind } from "./task-profile";
@@ -2203,6 +2204,7 @@ export class Agent {
       }
     }
     s.perms.shell = shellOf(s.o.env); // công tắc container đổi được giữa chừng: Windows + Docker thì là sh
+    if (name === "bash" && /\bgit\b/.test(String(args.command ?? ""))) s.perms.gitUntrusted = await gitMayRunCode(s.o.env);
     const d = s.perms.decide(tool, args, target);
     if (d.decision === "deny") {
       const out = "Bị từ chối: " + d.reason;
