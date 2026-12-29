@@ -7,7 +7,7 @@ import { THINK_AUTO, thinkBudget } from "./effort";
 import { REVIEW_SCHEMA, namedFiles, parseReview, reviewPrompt } from "./reviewer";
 import { extOf, formatSections, isOfficeFile, isReadableDocument, readDocumentSections } from "./office/readdoc";
 import { relatedLines } from "./office/tools";
-import { askHint, claimsSearch, keywords, oddFigures, saysMissing, unsourced } from "./answer-check";
+import { askHint, claimsSearch, keywords, oddFigures, saysMissing, unsourced, wrongPeriod } from "./answer-check";
 import { badCitations } from "./work-ctl";
 import { ATTACH_MARK, asksOnly, classifyPrompt, typedText, type TaskKind } from "./task-profile";
 import { LlmClient, LlmError, type ChatMessage, type ChatResult, type ToolSchema } from "./llm";
@@ -1451,6 +1451,9 @@ export class Agent {
     if (odd.length) why.push(`Số không khớp phép tính nào từ số liệu nguồn: ${odd.join(", ")}. GỌI calc (hoặc table_stats) để cộng đủ các khoản rồi mới chia phần trăm, đừng tính nhẩm và đừng chép lại số cũ.`);
     // nhắc lần hai chỉ dành cho số còn tính sai: đó là lỗi chắc chắn, các lỗi khác nhắc thêm thường không khá hơn
     if (this.answerChecked && !odd.length) return null;
+    // nguồn ở đây không gồm lời người dùng gõ (phần tệp đính kèm thì có), để "quý 3" trong câu hỏi không tự thành nguồn
+    const period = wrongPeriod(this.asks[0] ?? "", reply, this.messages.filter((m) => m.role === "user" || m.role === "tool").map((m) => (m.role === "user" ? text(m).slice(typedText(text(m)).length) : text(m))).join("\n") + "\n" + [...text(this.turnMsg).matchAll(/@(\S+)/g)].map((m) => m[1]).join("\n"));
+    if (period) why.push(`Người dùng hỏi ${period.asked} nhưng nguồn chỉ có ${period.have}: số bạn đưa ra không phải của ${period.asked}. Tìm trong thư mục (find_in_documents); không có thì nói thẳng là không có số liệu ${period.asked}, nói tệp đang có là của kỳ nào, và không ước lượng.`);
     const loose = unsourced(reply, sources).filter((x) => !odd.includes(x));
     if (loose.length) why.push(`Không thấy trong nguồn nào: ${loose.join(", ")}. ${this.searched ? "" : "Nếu người dùng hỏi quy định hay hạn của đơn vị họ thì tìm trong thư mục trước (find_in_documents). "}Điều bạn chỉ nhớ hoặc tự nghĩ ra thì không được nêu như sự thật: bỏ con số, ngày, số hiệu ấy, nói rõ chưa tra được, cần xem loại văn bản nào hoặc hỏi ai; không có số để so thì không kết luận cao hay thấp; không gắn trích dẫn tài liệu của người dùng cho nó.`);
     // tài liệu dài chỉ mới có phần đầu trong ngữ cảnh: chưa đọc tiếp hay tìm thì mọi kết luận về nó đều có thể đã bị sửa ở phần sau

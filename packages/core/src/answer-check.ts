@@ -109,3 +109,22 @@ export function keywords(question: string): string[] {
   const words = fold(typedText(question).replace(/@\S+/g, " ")).match(/[\p{L}\p{N}]{2,}/gu) ?? [];
   return [...new Set(words.filter((w) => !STOP.has(w)))].slice(0, 12);
 }
+
+const PERIOD_RE = /\b(quy|thang|nam|hoc ky|ky|tuan)[ -]?(\d{1,4}|i{1,3}|iv)\b/g;
+const ROMAN: Record<string, string> = { i: "1", ii: "2", iii: "3", iv: "4" };
+const periods = (t: string): Set<string> => new Set([...fold(t).matchAll(PERIOD_RE)].map((m) => `${m[1]} ${ROMAN[m[2]] ?? Number(m[2])}`));
+/**
+ * Kỳ mà câu hỏi nêu ("quý 3") trong khi nguồn chỉ có kỳ khác cùng loại ("quý 4"), mà lời đáp vẫn đưa số tiền ra: mô hình lấy số của kỳ này trả lời cho kỳ kia.
+ * `sources` không gồm câu hỏi. Nguồn không nêu kỳ nào cùng loại thì không kết luận.
+ */
+export function wrongPeriod(question: string, reply: string, sources: string): { asked: string; have: string } | null {
+  if (!bigs(reply).length || saysMissing(reply)) return null;
+  const have = periods(sources);
+  for (const p of periods(typedText(question).replace(/@\S+/g, " "))) {
+    const kind = p.replace(/ \d+$/, "");
+    const same = [...have].filter((x) => x.replace(/ \d+$/, "") === kind);
+    const label: Record<string, string> = { quy: "quý", thang: "tháng", nam: "năm", "hoc ky": "học kỳ", ky: "kỳ", tuan: "tuần" };
+    if (same.length && !have.has(p)) return { asked: `${label[kind]} ${p.slice(kind.length + 1)}`, have: same.slice(0, 4).map((x) => `${label[kind]} ${x.slice(kind.length + 1)}`).join(", ") };
+  }
+  return null;
+}

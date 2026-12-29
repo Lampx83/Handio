@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryEnv, office, PROFILES } from "../src";
 import { asksOnly, ATTACH_MARK, classifyPrompt, typedText } from "../src/task-profile";
-import { askHint, claimsSearch, keywords, oddFigures, saysMissing, unsourced } from "../src/answer-check";
+import { askHint, claimsSearch, keywords, oddFigures, saysMissing, unsourced, wrongPeriod } from "../src/answer-check";
 import { makeController } from "./helpers";
 
 describe("phân biệt câu hỏi với việc cần làm", () => {
@@ -153,6 +153,14 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     await long.writeBytes("/ws/bien-ban.docx", await office.createDocx({ content: "Hạn nộp 25/01/2027.\n\n" + "Nội dung họp dài dòng của các tổ.\n\n".repeat(lines) + "Lùi hạn sang 05/02/2027." }));
     return long;
   };
+  it("hỏi quý 3 mà nguồn chỉ có quý 4: không được lấy số quý 4 trả lời", () => {
+    const src = "chi-phi-quy-4.xlsx\nPhòng Kế hoạch 34.350.000";
+    expect(wrongPeriod("@chi-phi-quy-4.xlsx Quý 3 các phòng chi hết bao nhiêu?", "Tổng chi quý 3 là 116.100.000 đồng.", src)).toEqual({ asked: "quý 3", have: "quý 4" });
+    expect(wrongPeriod("Quý IV chi bao nhiêu?", "Quý 4 chi 116.100.000 đồng.", src)).toBeNull();
+    expect(wrongPeriod("Quý 3 chi bao nhiêu?", "Tệp không có số liệu quý 3; quý 4 là 116.100.000 đồng.", src)).toBeNull();
+    expect(wrongPeriod("Phòng nào chi nhiều nhất?", "Truyền thông, 44.550.000 đồng.", src)).toBeNull();
+    expect(wrongPeriod("Tháng 2 chi bao nhiêu?", "Chi 5.000.000 đồng.", "Chi 5.000.000 đồng")).toBeNull(); // nguồn không nêu tháng nào
+  });
   it("biên bản vài chục trang được đính kèm trọn, kể cả đoạn sửa đổi ở cuối", async () => {
     const { c, llm } = await makeController([{ text: "Ngày 05/02/2027 [[bien-ban.docx|đoạn 602]]." }], { env: await bienBan(600), profile: "work", settings: { contextTokens: 98304 } });
     await c.send("@bien-ban.docx chốt hạn nộp là ngày nào?");
