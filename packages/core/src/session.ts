@@ -1467,9 +1467,10 @@ export class Agent {
       const r = await relatedLines(s.ctx, words).catch(() => ({ files: 0, lines: [] as string[] }));
       if (r.files > 1) why.push(`Bạn chưa tìm trong thư mục. Hệ thống vừa tìm giúp trong ${r.files} tài liệu với từ khoá "${words.join(", ")}": ${r.lines.length ? `\n${r.lines.join("\n")}\nDòng nào trả lời được câu hỏi thì dùng và dẫn đúng ký hiệu ở đầu dòng; không dòng nào đúng ý` : "không có dòng nào khớp. Khi ấy"} thì nói một câu là đã tìm trong thư mục mà không thấy, rồi chỉ người hoặc nơi có thể hỏi. Phần kiến thức chung trong câu trả lời thì giữ.`);
     }
+    if (/\p{Script=Han}/u.test(reply) && !/\p{Script=Han}/u.test(sources)) why.push("Có chữ Hán lẫn trong câu trả lời: viết lại chỗ đó bằng tiếng Việt.");
     if (!why.length) return null;
     this.answerChecked++;
-    return `[Hệ thống] Câu trả lời vừa rồi cần sửa trước khi chốt. ${why.join(" ")} Sau đó viết lại TOÀN BỘ câu trả lời, gọn, đúng ngôn ngữ người dùng đã hỏi; vào thẳng nội dung, không mở đầu kiểu "Sửa lại".${more ? `\n<file path="${half![1]}">\n${more}\n</file>` : ""}`;
+    return `[Hệ thống] Câu trả lời vừa rồi cần sửa trước khi chốt. ${why.join(" ")} Sau đó viết lại TOÀN BỘ câu trả lời, gọn, đúng ngôn ngữ người dùng đã hỏi; vào thẳng nội dung, không mở đầu kiểu "Sửa lại", không nhắc tới bản trước hay lời nhắc này.${more ? `\n<file path="${half![1]}">\n${more}\n</file>` : ""}`;
   }
 
   /**

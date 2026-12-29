@@ -73,7 +73,8 @@ const STATE_RE = /nhà nước|bộ tài chính|chính phủ|nghị định|thô
  * Ngày, số hiệu văn bản và mức tiền của Nhà nước mà lời đáp nêu ra nhưng không có trong bất kỳ nguồn nào của cuộc trò chuyện: mô hình lấy từ trí nhớ,
  * thường đã cũ hoặc sai. Không cấm nêu, chỉ bắt tìm trong tệp trước và nói rõ là chưa kiểm chứng.
  */
-export function unsourced(reply: string, sources: string): string[] {
+export function unsourced(text: string, sources: string): string[] {
+  const reply = text.replace(/\*\*/g, "");
   const out: string[] = [], known = dates(sources);
   for (const [k, raw] of dates(reply)) if (!known.has(k)) out.push(raw);
   for (const m of reply.matchAll(LAW_RE)) if (!sources.includes(m[0])) out.push(m[0]);
@@ -81,9 +82,11 @@ export function unsourced(reply: string, sources: string): string[] {
     const src = [...bigs(sources), ...plain(sources)];
     const derived = (n: number) => src.some((a) => a === n || (n > a && n % a === 0 && n / a <= 31) || src.some((b) => a - b === n || a + b === n));
     for (const n of bigs(reply)) if (src.length && !derived(n)) out.push(n.toLocaleString("vi-VN"));
+    // dòng nói thẳng về mức của Nhà nước thì số phải có nguyên văn trong nguồn: "mức nhà nước 500.000" không phải là 2 × 250.000 của quy chế
+    for (const line of reply.split("\n")) if (STATE_RE.test(line) && !/\d\s?[×x*]\s?\d/.test(line)) for (const n of bigs(line)) if (!src.includes(n)) out.push(n.toLocaleString("vi-VN"));
   }
   // kể thành tích của một nơi có thật ("ĐH X đạt 85% người đăng ký"): không có trong nguồn thì là bịa
-  for (const line of reply.replace(/\*\*/g, "").split("\n")) {
+  for (const line of reply.split("\n")) {
     const org = ORG_RE.exec(line)?.[0];
     if (!org || sources.includes(org)) continue;
     for (const m of line.matchAll(/(?<![\d.,])\d{1,3}(?:[.,]\d+)?\s?%/g)) if (!sources.includes(m[0])) out.push(`${m[0]} (${org})`);

@@ -107,6 +107,8 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     expect(oddFigures("Truyền thông vượt 4.550.000 đồng, tức 11,4% định mức 40.000.000 đồng", "44550000 34350000 40.000.000")).toEqual([]);
   });
   it("ngày, số hiệu văn bản, mức Nhà nước không có trong nguồn thì bị nêu ra; số suy ra từ nguồn thì không", () => {
+    expect(unsourced("Mức này thấp hơn quy định nhà nước (500.000 đồng/ngày).", "ăn 180.000 đồng, khoán 250.000 đồng, ở 550.000 đồng")).toEqual(["500.000"]);
+    expect(unsourced("Thường là ngày **31 tháng 3** hằng năm.", "không có")).toEqual(["ngày 31 tháng 3"]);
     expect(unsourced("Hội thảo của ĐH Kinh tế TP.HCM đạt 85% số người đăng ký online.", "Hội thảo 120 người")).toHaveLength(1);
     expect(unsourced("Thường có khoảng 70% người đăng ký sẽ tới dự.", "Hội thảo 120 người")).toEqual([]);
     expect(unsourced("Hạn nộp là ngày 31 tháng 3 năm 2026.", "Hồ sơ nộp trong 15 ngày làm việc")).toEqual(["ngày 31 tháng 3 năm 2026"]);
