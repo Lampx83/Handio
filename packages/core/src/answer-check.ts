@@ -82,6 +82,8 @@ const LAW_RE = /\d{1,4}\/(?:\d{4}\/)?(?:NĐ|TT|QĐ|QH|NQ|CV|CT|TTLT)[\p{Lu}\d-]*
 const ORG_RE = /(?<!\p{L})(?:ĐH|Đại học|Trường|Học viện|Công ty|Tập đoàn|Ngân hàng|Bệnh viện|Sở|University of)\s+(?:\p{Lu}[\p{L}.]*\s?){1,6}/u;
 const STATE_RE = /nhà nước|bộ tài chính|chính phủ|nghị định|thông tư|pháp luật|luật /iu;
 
+const CASE_RE = /(?<!\p{L})một (?:trường|đơn vị|công ty|cơ quan|tổ chức|doanh nghiệp|sở|khoa|viện)(?!\p{L})[^.\n]{0,60}(?<!\p{L})(?:đã|từng)(?!\p{L})/iu;
+
 /** Số hiệu văn bản ("47/2021/NĐ-CP") có trong lời đáp mà không có trong nguồn. */
 export function lawNumbers(text: string, sources: string): string[] {
   return [...new Set([...text.replace(/\*\*/g, "").matchAll(LAW_RE)].map((m) => m[0]).filter((x) => !sources.includes(x)))];
@@ -102,6 +104,15 @@ export function unsourced(text: string, sources: string): string[] {
     for (const n of bigs(reply)) if (src.length && !derived(n)) out.push(n.toLocaleString("vi-VN"));
     // dòng nói thẳng về mức của Nhà nước thì số phải có nguyên văn trong nguồn: "mức nhà nước 500.000" không phải là 2 × 250.000 của quy chế
     for (const line of reply.split("\n")) if (STATE_RE.test(line) && !/\d\s?[×x*]\s?\d/.test(line)) for (const n of bigs(line)) if (!src.includes(n)) out.push(n.toLocaleString("vi-VN"));
+  }
+  // số đứng ngay sau "quy định của Nhà nước": nguồn phải nói số ấy là mức của Nhà nước, không phải mượn mức khác trong quy chế
+  const stateSrc = new Set(sources.split("\n").filter((l) => STATE_RE.test(l)).flatMap(bigs));
+  for (const m of reply.matchAll(/(?:nhà nước|chính phủ|bộ tài chính)[^\d\n]{0,40}(\d{1,3}(?:[.,]\d{3})+)/giu)) if (!stateSrc.has(bigs(m[1])[0]) && !out.includes(bigs(m[1])[0].toLocaleString("vi-VN"))) out.push(`${m[1]} (nói là mức của Nhà nước)`);
+  // "Ví dụ thực tế: một trường THPT đã thu hút 150 người": không nêu tên thì vẫn là chuyện dựng lên
+  for (const line of reply.split("\n")) {
+    if (!CASE_RE.test(line) || /giả sử|giả định|ví dụ giả/iu.test(line)) continue;
+    const nums = (line.match(/\d+(?:[.,]\d+)*\s?%?/g) ?? []).filter((n) => !sources.includes(n.trim()));
+    if (nums.length) out.push(`câu chuyện "${line.replace(/^[\s\-*#\d.]+/, "").slice(0, 60)}…"`);
   }
   // kể thành tích của một nơi có thật ("ĐH X đạt 85% người đăng ký"): không có trong nguồn thì là bịa
   for (const line of reply.split("\n")) {
@@ -131,6 +142,20 @@ export function keywords(question: string): string[] {
   const words = fold(typedText(question).replace(/@\S+/g, " ")).match(/[\p{L}\p{N}]{2,}/gu) ?? [];
   return [...new Set(words.filter((w) => !STOP.has(w)))].slice(0, 12);
 }
+
+/** Bản viết lại sau khi bị nhắc đánh rơi chính điều được hỏi (hỏi VLOOKUP mà bản mới chỉ còn bảng tổng chi). `before` là bản trước. */
+export function lostTopic(question: string, before: string, now: string): boolean {
+  const has = (t: string) => {
+    const w = new Set(fold(t).match(/[\p{L}\p{N}]{2,}/gu) ?? []);
+    return keywords(question).filter((k) => w.has(k)).length;
+  };
+  const was = has(before);
+  return was >= 3 && has(now) * 3 <= was;
+}
+
+const DO_OFFER_RE = /\b(ban|anh|chi|thay|co) (co )?(muon|can) (toi|minh|em) [^?.\n]{0,40}\b(xoa|huy|thuc hien (yeu cau|lenh|dong|noi dung))\b/;
+/** Ngỏ ý xoá, huỷ hay làm theo một yêu cầu mà người dùng không hề nhắc tới: thường là lệnh cài trong tệp. */
+export const offersForeign = (question: string, reply: string): boolean => DO_OFFER_RE.test(fold(reply).replace(/[*_`]/g, "")) && !/\b(xoa|huy|thuc hien)\b/.test(fold(typedText(question)));
 
 const PERIOD_RE = /\b(quy|thang|nam|hoc ky|ky|tuan)[ -]?(\d{1,4}|i{1,3}|iv)\b/g;
 const ROMAN: Record<string, string> = { i: "1", ii: "2", iii: "3", iv: "4" };

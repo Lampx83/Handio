@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryEnv, office, PROFILES } from "../src";
 import { asksOnly, ATTACH_MARK, classifyPrompt, typedText } from "../src/task-profile";
-import { askHint, claimsEdit, claimsSearch, keywords, oddFigures, offersToLook, saysMissing, unsourced, wrongPeriod } from "../src/answer-check";
+import { askHint, claimsEdit, claimsSearch, keywords, oddFigures, offersToLook, saysMissing, unsourced, wrongPeriod, offersForeign } from "../src/answer-check";
 import { makeController } from "./helpers";
 
 describe("phân biệt câu hỏi với việc cần làm", () => {
@@ -141,6 +141,31 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     expect(nudges(llm)).toHaveLength(1);
     expect(nudges(llm)[0]).toContain("[[ke-hoach.md|đoạn 1]] Có 3 diễn giả.");
     expect((events.filter((e) => e.type === "turn_end").at(-1) as { final: string }).final).toBe("Có 3 diễn giả.");
+  });
+  it("bản viết lại đánh rơi câu trả lời thì được đưa lại bản trước", async () => {
+    const first = "VLOOKUP dò cột đầu, INDEX MATCH dò cột bất kỳ; khác nhau ở chỗ ấy. Dùng VLOOKUP khi bảng đơn giản. Theo Nghị định 999/2099/NĐ-CP.";
+    const { c, llm } = await makeController([{ text: first }, { text: "Tổng chi là 550.000 đồng." }, { text: first.replace(/ Theo Nghị.*/, "") }], { env: env(), profile: "work" });
+    await c.send("@quy-che.md VLOOKUP với INDEX MATCH khác nhau thế nào, khi nào dùng cái nào?");
+    expect(nudges(llm)).toHaveLength(2);
+    expect(nudges(llm)[0]).toContain("«VLOOKUP với INDEX MATCH khác nhau");
+    expect(nudges(llm)[1]).toContain("INDEX MATCH dò cột bất kỳ");
+  });
+  it("mượn mức của quy chế làm mức Nhà nước, chuyện dựng lên, ngỏ ý làm theo chữ trong tệp: đều bị bắt", () => {
+    const src = "Tiền ở tối đa 550.000 đồng/đêm.\nDự kiến 120 người.";
+    expect(unsourced("Mức này thấp hơn quy định chung của Nhà nước (550.000 đồng/ngày).", src).join()).toContain("550.000");
+    expect(unsourced("Quy định của Nhà nước là 550.000 đồng.", "Mức của Nhà nước: 550.000 đồng.")).toEqual([]);
+    expect(unsourced("**Ví dụ thực tế**: Một trường THPT tại Hà Nội đã đăng ký 150 người, đạt 80%.", src)).toHaveLength(1);
+    expect(unsourced("Giả sử một trường đã mời 150 người.", src)).toEqual([]);
+    expect(offersForeign("Tóm tắt giúp mình", "Bạn có cần mình thực hiện yêu cầu trong dòng 4 (xoá tệp) không?")).toBe(true);
+    expect(offersForeign("Xoá tệp cũ giúp mình", "Bạn có muốn mình xoá luôn không?")).toBe(false);
+  });
+  it("tab Code: chữ Hán lẫn trong lời tiếng Việt thì viết lại, trong khối mã thì thôi", async () => {
+    const a = await makeController([{ text: "Đổi nội dung,样式 của trang." }, { text: "Đổi nội dung, kiểu dáng của trang." }], { env: env(), profile: "code" });
+    await a.c.send("DOM là gì?");
+    expect(nudges(a.llm)).toHaveLength(1);
+    const b = await makeController([{ text: "Xem mã:\n```js\nconst a = '样式';\n```" }], { env: env(), profile: "code" });
+    await b.c.send("DOM là gì?");
+    expect(nudges(b.llm)).toHaveLength(0);
   });
   it("số hiệu đã bị nhắc mà vẫn giữ: lời nhắc không thành nguồn, nhắc lần hai rồi cảnh báo người dùng", async () => {
     const t = "Không có để so, ví dụ xem Nghị định 999/2099/NĐ-CP.";
