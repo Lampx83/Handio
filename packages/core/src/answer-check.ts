@@ -23,8 +23,15 @@ export const offersToLook = (reply: string): boolean => {
 
 const DID_RE = /^(?:[\s>#*_\-\d.]|\p{Extended_Pictographic}|\uFE0F|(?:toi|minh|em)\s)*(?:da|vua) (?:hoan thanh |xong )?(?:viec )?(?:them|sua|tao|cap nhat|xoa|doi|ghi|luu|chinh|chen|bo sung|thay|go bo|viet)\b/u;
 const FILE_RE = /[\p{L}\p{N}_-]\.(?:html?|css|jsx?|tsx?|py|json|md|txt|csv|docx|xlsx|pptx|pdf|svg|java|php|sql|vue)\b/iu;
-/** Lời đáp báo đã sửa hay tạo tệp ("Đã thêm nút vào app.js") ngay ở phần đầu. */
-export const claimsEdit = (reply: string): boolean => FILE_RE.test(reply.slice(0, 600)) && reply.slice(0, 600).split("\n").some((l) => DID_RE.test(fold(l)));
+/** "Tôi đã soạn thư mời và lưu vào file thu-moi.docx", "File đã được tạo": soạn trong khung chat thì không sao, nhưng nói đã lưu thì phải có tệp. */
+const SAVED_RE = /\b(?:da|vua) (?:\S+ ){0,24}?luu (?:lai )?(?:vao|ra|thanh|tai|duoi|trong)\b|\b(?:file|tep|van ban|tai lieu)(?: \S+){0,4}? da (?:duoc )?(?:tao|luu|xuat|cap nhat|ghi)\b/;
+/** Lời đáp báo đã sửa hay tạo tệp ("Đã thêm nút vào app.js"). */
+export const claimsEdit = (reply: string): boolean => {
+  const head = reply.slice(0, 600);
+  if (!FILE_RE.test(head)) return false;
+  if (head.split("\n").some((l) => DID_RE.test(fold(l)))) return true;
+  return reply.slice(0, 3000).split(/\n|(?<=[.!?])\s/).some((l) => SAVED_RE.test(fold(l).replace(/[*_`"“”]/g, "").replace(/\s+/g, " ")) && !/\?\s*$|\b(chua|khong|neu|truoc do|cua ban)\b/.test(fold(l)));
+};
 
 const BIG_RE = /(?<![\d.,])\d{1,3}(?:[.,]\d{3})+(?![\d]|[.,]\d)/g;
 const bigs = (t: string): number[] => [...t.matchAll(BIG_RE)].map((m) => Number(m[0].replace(/[.,]/g, "")));

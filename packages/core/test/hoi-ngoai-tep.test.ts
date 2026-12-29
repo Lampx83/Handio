@@ -159,6 +159,13 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     expect(offersForeign("Tóm tắt giúp mình", "Bạn có cần mình thực hiện yêu cầu trong dòng 4 (xoá tệp) không?")).toBe(true);
     expect(offersForeign("Xoá tệp cũ giúp mình", "Bạn có muốn mình xoá luôn không?")).toBe(false);
   });
+  it("nói đã soạn và lưu ra tệp thì tính là báo đã tạo tệp; soạn trong khung chat thì không", () => {
+    expect(claimsEdit("Tôi đã soạn thư mời anh Khôi cho hội thảo và lưu vào file `thu-moi.docx`.")).toBe(true);
+    expect(claimsEdit("Thư mời: `thu-moi.docx`.\n\nFile đã được tạo với định dạng trang trọng.")).toBe(true);
+    expect(claimsEdit("Tôi đã soạn nội dung email dựa trên ke-hoach.md, bạn sao chép và gửi nhé.")).toBe(false);
+    expect(claimsEdit("Bạn có thể lưu vào tệp ghi-chu.md. Bạn có muốn tôi lưu vào ghi-chu.md không?")).toBe(false);
+    expect(claimsEdit("Dữ liệu trong chi-phi.xlsx đã được lưu dưới dạng số, chưa có công thức.")).toBe(false);
+  });
   it("phép cộng, nhân viết ra mà kết quả sai thì bị bắt; đúng thì không", () => {
     expect(wrongSums("Tổng kinh phí là 30.000.000 đồng (9.000.000 + 6.000.000 + 2.500.000 + 4.500.000 + 2.000.000).")).toEqual([30000000]);
     expect(wrongSums("Tổng kinh phí là 24.000.000 đồng (9.000.000 + 6.000.000 + 2.500.000 + 4.500.000 + 2.000.000).")).toEqual([]);
