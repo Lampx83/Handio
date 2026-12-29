@@ -1,13 +1,12 @@
 import path from "node:path";
 
-/** Danh sách tệp trong biến NEU_WEB_EXTRA_SCRIPT (cách nhau dấu phẩy). Tên lạ thì dừng dựng. */
+/** Danh sách tệp trong biến NEU_WEB_EXTRA_SCRIPT (cách nhau dấu phẩy); tiền tố "head:" = chạy trước lần vẽ đầu. Tên lạ thì dừng dựng. */
 export function extraFiles(value) {
-  const files = (value ?? "").split(",").map((f) => f.trim()).filter(Boolean);
-  for (const f of files) {
-    const name = path.basename(f);
+  return (value ?? "").split(",").map((f) => f.trim()).filter(Boolean).map((f) => {
+    const head = f.startsWith("head:"), file = head ? f.slice(5) : f, name = path.basename(file);
     if (!/^[\w-]+\.js$/.test(name) || ["app.js", "sandbox-worker.js"].includes(name)) throw new Error(`NEU_WEB_EXTRA_SCRIPT: tên tệp không hợp lệ: ${name}`);
-  }
-  return files;
+    return { file, name, head };
+  });
 }
 
 /**
@@ -16,7 +15,9 @@ export function extraFiles(value) {
  */
 export function withExtraScript(html, value, hasCss = () => false) {
   const files = extraFiles(value);
-  const css = files.filter(hasCss).map((f) => `  <link rel="stylesheet" href="${path.basename(f, ".js")}.css">\n`).join("");
-  const js = files.map((f) => `  <script src="${path.basename(f)}" defer></script>\n`).join("");
-  return html.replace("</head>", `${css}</head>`).replace("</body>", `${js}</body>`);
+  const css = files.filter((f) => hasCss(f.file)).map((f) => `  <link rel="stylesheet" href="${f.name.slice(0, -3)}.css">\n`).join("");
+  const som = files.filter((f) => f.head).map((f) => `  <script src="${f.name}"></script>\n`).join("");
+  const js = files.filter((f) => !f.head).map((f) => `  <script src="${f.name}" defer></script>\n`).join("");
+  // script "head:" đứng trước mọi tệp CSS, sau thẻ CSP
+  return html.replace('  <link rel="stylesheet"', (m) => som + m).replace("</head>", `${css}</head>`).replace("</body>", `${js}</body>`);
 }
