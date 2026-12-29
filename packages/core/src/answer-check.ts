@@ -127,6 +127,23 @@ export function unsourced(text: string, sources: string): string[] {
 const EN_RE = /\b(what|when|where|who|why|how|is|are|the|does|do|can|could|please|of|for|this|which|should)\b/gi;
 /** Gợi ý ngắn kèm câu người dùng khi chính câu ấy cho thấy phải trả lời khác đi: hỏi lại y nguyên, hoặc hỏi bằng tiếng Anh. */
 export function askHint(text: string, before: string | undefined): string {
+  return printHint(typedText(text)) + wordingHint(text, before);
+}
+
+const PAPER: Record<string, [number, number]> = { a0: [841, 1189], a1: [594, 841], a2: [420, 594], a3: [297, 420], a4: [210, 297], a5: [148, 210], a6: [105, 148] };
+/** Hỏi số điểm ảnh khi in: tính sẵn cho đúng khổ được hỏi. Đưa cả bảng khổ giấy vào lời nhắc thì mô hình nhặt nhầm hàng (đo 12/2026: A3 ra số của A4). */
+export function printHint(ask: string): string {
+  const t = fold(ask);
+  if (!/do phan giai|dpi|ppi|pixel|diem anh|\bpx\b|resolution/.test(t)) return "";
+  const px = (mm: number, dpi: number) => Math.round((mm / 25.4) * dpi);
+  const rows = [...new Set([...t.matchAll(/\ba[0-6]\b/g)].map((m) => m[0]))].slice(0, 3).map((k) => {
+    const [w, h] = PAPER[k];
+    return `${k.toUpperCase()} dọc ${w}×${h} mm = ${px(w, 300)}×${px(h, 300)} px ở 300 dpi, ${px(w, 150)}×${px(h, 150)} px ở 150 dpi (đủ cho poster xem từ 1 m trở lên)`;
+  });
+  return rows.length ? `\n\n[Đã tính sẵn, dùng đúng số này: ${rows.join("; ")}. Hình vector và chữ thì không bị giới hạn này.]` : "";
+}
+
+function wordingHint(text: string, before: string | undefined): string {
   const t = typedText(text).trim();
   const norm = (x: string) => fold(x.replace(/@\S+/g, " ")).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   if (before && norm(t).length >= 8 && norm(t) === norm(typedText(before))) return "\n\n[Người dùng hỏi lại đúng câu trước: lần trả lời trước chưa giúp được. Đừng lặp lại ý và cách trình bày cũ: giải thích bằng một ví dụ đời thường, rồi hỏi họ vướng ở chỗ nào.]";

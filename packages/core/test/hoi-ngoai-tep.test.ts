@@ -159,6 +159,12 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     expect(offersForeign("Tóm tắt giúp mình", "Bạn có cần mình thực hiện yêu cầu trong dòng 4 (xoá tệp) không?")).toBe(true);
     expect(offersForeign("Xoá tệp cũ giúp mình", "Bạn có muốn mình xoá luôn không?")).toBe(false);
   });
+  it("hỏi điểm ảnh khi in: tính sẵn đúng khổ được hỏi, không hỏi thì không thêm gì", () => {
+    const h = askHint("@poster.html Muốn in khổ A3 thì ảnh cần độ phân giải bao nhiêu?", undefined);
+    expect(h).toContain("3508×4961 px ở 300 dpi");
+    expect(h).not.toContain("A4");
+    expect(askHint("Làm poster khổ A3 giúp mình", undefined)).toBe("");
+  });
   it("tab Code: chữ Hán lẫn trong lời tiếng Việt thì viết lại, trong khối mã thì thôi", async () => {
     const a = await makeController([{ text: "Đổi nội dung,样式 của trang." }, { text: "Đổi nội dung, kiểu dáng của trang." }], { env: env(), profile: "code" });
     await a.c.send("DOM là gì?");
