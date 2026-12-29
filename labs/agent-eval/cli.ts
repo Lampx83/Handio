@@ -86,8 +86,9 @@ export async function main(args: string[], root: string): Promise<number> {
 
   if (args.includes("--chat")) {
     const only = opt("--only", "").split(",").map((x) => x.trim()).filter(Boolean);
-    // "--only rieng": bộ câu giữ riêng, chỉ chạy lúc cuối
-    const cases = only.includes("rieng") ? CHATS_RIENG : CHATS.filter((c) => !only.length || only.some((p) => c.id.startsWith(p)));
+    // "--only rieng": bộ câu giữ riêng, chỉ chạy lúc cuối; "rieng,D91" chọn từng câu
+    const ids = only.filter((x) => x !== "rieng");
+    const cases = (only.includes("rieng") ? CHATS_RIENG : CHATS).filter((c) => !ids.length || ids.some((p) => c.id.startsWith(p)));
     const conn = await connectModel({ retry: "node labs/agent-eval/run.mjs --chat --only A1" });
     const settings = process.env.HANDIO_EVAL_SETTINGS ? JSON.parse(process.env.HANDIO_EVAL_SETTINGS) : undefined;
     const pause = Number(opt("--pause", "3")) * 1000;
