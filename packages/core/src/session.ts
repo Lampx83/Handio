@@ -7,7 +7,7 @@ import { THINK_AUTO, thinkBudget } from "./effort";
 import { REVIEW_SCHEMA, namedFiles, parseReview, reviewPrompt } from "./reviewer";
 import { extOf, formatSections, isOfficeFile, isReadableDocument, readDocumentSections } from "./office/readdoc";
 import { relatedLines } from "./office/tools";
-import { askHint, claimsSearch, claimsEdit, keywords, offersToLook, oddFigures, saysMissing, unsourced, wrongPeriod } from "./answer-check";
+import { askHint, claimsSearch, claimsEdit, keywords, offersToLook, lawNumbers, oddFigures, saysMissing, unsourced, wrongPeriod } from "./answer-check";
 import { badCitations } from "./work-ctl";
 import { ATTACH_MARK, asksOnly, classifyPrompt, typedText, type TaskKind } from "./task-profile";
 import { LlmClient, LlmError, type ChatMessage, type ChatResult, type ToolSchema } from "./llm";
@@ -68,6 +68,8 @@ const BULKY_ARGS = new Set(["write_file", "edit_file", "create_docx", "create_xl
 /** Dấu vết thay cho đối số lớn của lời gọi cũ. Mô hình yếu hay chép lại nó làm nội dung (đã gặp: styles.css 16k ký tự bị ghi đè còn một dòng). */
 const prunedArgNote = (n: number) => `[${n} ký tự đã ghi vào tệp; lược bớt khỏi lịch sử để tiết kiệm ngữ cảnh, đọc lại bằng read_file nếu cần]`;
 const PRUNED_ARG_RE = /ký tự đã ghi vào tệp; lược bớt khỏi lịch sử/;
+/** Đầu lời nhắc soát câu trả lời; tin bắt đầu bằng câu này không được tính là nguồn. */
+const NUDGE_HEAD = "[Hệ thống] Câu trả lời vừa rồi cần sửa trước khi chốt.";
 /** Câu hỏi phải tính hoặc so sánh số: nghĩ trước rồi mới viết, vì viết kết luận trước thì tính sau là sai. */
 const COUNT_RE = /bao nhiêu|phần trăm|%|tỷ lệ|tỉ lệ|trung bình|tổng|nhiều nhất|ít nhất|cao nhất|thấp nhất|cao hay thấp|how (much|many)|percent/iu;
 const MAX_TOOL_CHARS = 12000;
@@ -1441,6 +1443,16 @@ export class Agent {
     return null;
   }
 
+  /** Tài liệu mà lời nhắc soát đã đưa kèm. Giữ riêng, vì chính lời nhắc có chép lại con số sai nên không được tính là nguồn. */
+  private evidence = "";
+  private sourceMessages(): ChatMessage[] {
+    return this.messages.filter((m) => m.role === "tool" || (m.role === "user" && !(typeof m.content === "string" && m.content.startsWith(NUDGE_HEAD))));
+  }
+  /** Số hiệu văn bản trong lời đáp mà không nguồn nào có, để giao diện cảnh báo khi đã nhắc mà mô hình vẫn nêu. */
+  unknownLaws(reply: string): string[] {
+    if (this.s.profile !== "work") return [];
+    return lawNumbers(reply, this.sourceMessages().map((m) => (typeof m.content === "string" ? m.content : "")).join("\n") + "\n" + this.evidence);
+  }
   /** Tab Work, lượt chỉ trả lời: nhắc một lần (số tính sai: tối đa hai) khi lời đáp mắc lỗi mà mã nhìn ra được (xem answer-check.ts). */
   private async answerNudge(reply: string): Promise<string | null> {
     const s = this.s;
@@ -1449,7 +1461,8 @@ export class Agent {
     const cites = await badCitations(s.ctx, reply).catch(() => null);
     if (cites?.bad.length) why.push(`Trích dẫn không có thật: ${cites.bad.slice(0, 4).join("; ")}. Ý nào có trong tài liệu thì dẫn đúng đoạn; ý nào là kiến thức chung hay gợi ý của bạn thì bỏ trích dẫn và nói rõ là gợi ý.`);
     const text = (m: ChatMessage) => (typeof m.content === "string" ? m.content : "");
-    const sources = this.messages.filter((m) => m.role === "user" || m.role === "tool").map(text).join("\n");
+    const said = this.sourceMessages();
+    const sources = said.map(text).join("\n") + "\n" + this.evidence;
     const odd = oddFigures(reply, sources);
     if (odd.length) why.push(`Số không khớp phép tính nào từ số liệu nguồn: ${odd.join(", ")}. GỌI calc (hoặc table_stats) để cộng đủ các khoản rồi mới chia phần trăm, đừng tính nhẩm và đừng chép lại số cũ.`);
     // nhắc lần hai chỉ dành cho số còn tính sai: đó là lỗi chắc chắn, các lỗi khác nhắc thêm thường không khá hơn
@@ -1457,27 +1470,30 @@ export class Agent {
     if (offers) why.push("Bạn mời đọc hoặc tìm trong thư mục, hoặc bảo người dùng tự mở tệp, mà chưa tự làm. Đừng hỏi: GỌI find_in_documents và read_document ngay bây giờ với tệp có khả năng chứa câu trả lời, rồi trả lời thẳng.");
     const loose = unsourced(reply, sources).filter((x) => !odd.includes(x));
     // số hiệu văn bản lấy từ trí nhớ gần như luôn sai: lần sửa trước mà lại đẻ ra số hiệu mới thì vẫn phải bỏ
-    const law = loose.filter((x) => /^\d+\/.*\p{Lu}/u.test(x));
+    const law = lawNumbers(reply, sources);
     if (this.answerChecked && !odd.length && !offers && !law.length) return null;
     // nguồn ở đây không gồm lời người dùng gõ (phần tệp đính kèm thì có), để "quý 3" trong câu hỏi không tự thành nguồn
-    const period = wrongPeriod(this.asks[0] ?? "", reply, this.messages.filter((m) => m.role === "user" || m.role === "tool").map((m) => (m.role === "user" ? text(m).slice(typedText(text(m)).length) : text(m))).join("\n") + "\n" + [...text(this.turnMsg).matchAll(/@(\S+)/g)].map((m) => m[1]).join("\n"));
+    const period = wrongPeriod(this.asks[0] ?? "", reply, said.map((m) => (m.role === "user" ? text(m).slice(typedText(text(m)).length) : text(m))).join("\n") + "\n" + this.evidence + "\n" + [...text(this.turnMsg).matchAll(/@(\S+)/g)].map((m) => m[1]).join("\n"));
     if (period) why.push(`Người dùng hỏi ${period.asked} nhưng nguồn chỉ có ${period.have}: số bạn đưa ra không phải của ${period.asked}. Tìm trong thư mục (find_in_documents); không có thì nói thẳng là không có số liệu ${period.asked}, nói tệp đang có là của kỳ nào, và không ước lượng.`);
     if (loose.length) why.push(`Không thấy trong nguồn nào: ${loose.join(", ")}. ${this.searched ? "" : "Nếu người dùng hỏi quy định hay hạn của đơn vị họ thì tìm trong thư mục trước (find_in_documents). "}Điều bạn chỉ nhớ hoặc tự nghĩ ra thì không được nêu như sự thật: bỏ con số, ngày, số hiệu ấy, nói rõ chưa tra được, cần xem loại văn bản nào hoặc hỏi ai; không có số để so thì không kết luận cao hay thấp; không gắn trích dẫn tài liệu của người dùng cho nó.`);
     // tài liệu dài chỉ mới có phần đầu trong ngữ cảnh: chưa đọc tiếp hay tìm thì mọi kết luận về nó đều có thể đã bị sửa ở phần sau
     const half = this.question && !this.searched && !this.readOn ? /<file path="([^"\n]+)">\n(?:(?!<\/file>)[\s\S])*?đọc tiếp bằng offset=(\d+)\)/.exec(text(this.turnMsg)) : null;
     // đưa thẳng phần tiếp theo thay vì chỉ nhắc: bị nhắc mà không gọi công cụ thì mô hình nói "đã đọc hết" dù chưa
     if (half) why.unshift(`Bạn đã kết luận khi mới có phần đầu của ${half[1]}. Phần tiếp theo ở cuối tin này: xem nó có sửa đổi hay bổ sung điều bạn vừa nói không. Nếu vẫn còn phần chưa đọc thì nói rõ, không được nói là đã đọc hết.`);
+    let found = "";
     const more = half ? await s.readPart(half[1], Number(half[2])).catch(() => "") : "";
     if (!half && !this.searched && (saysMissing(reply) || claimsSearch(reply))) {
       // hệ thống tự tìm rồi đưa kết quả: chỉ nhắc "hãy tìm" thì mô hình nhiều lần đáp "đã kiểm tra" mà không gọi công cụ nào
       const words = keywords(this.asks[0] ?? "");
       const r = await relatedLines(s.ctx, words).catch(() => ({ files: 0, lines: [] as string[] }));
+      found = r.lines.join("\n");
       if (r.files > 1) why.push(`Bạn chưa tìm trong thư mục. Hệ thống vừa tìm giúp trong ${r.files} tài liệu với từ khoá "${words.join(", ")}": ${r.lines.length ? `\n${r.lines.join("\n")}\nDòng nào trả lời được câu hỏi thì dùng và dẫn đúng ký hiệu ở đầu dòng; không dòng nào đúng ý` : "không có dòng nào khớp. Khi ấy"} thì nói một câu là đã tìm trong thư mục mà không thấy, rồi chỉ người hoặc nơi có thể hỏi. Phần kiến thức chung trong câu trả lời thì giữ.`);
     }
     if (/\p{Script=Han}/u.test(reply) && !/\p{Script=Han}/u.test(sources)) why.push("Có chữ Hán lẫn trong câu trả lời: viết lại chỗ đó bằng tiếng Việt.");
     if (!why.length) return null;
     this.answerChecked++;
-    return `[Hệ thống] Câu trả lời vừa rồi cần sửa trước khi chốt. ${why.join(" ")} Sau đó viết lại TOÀN BỘ câu trả lời, gọn, đúng ngôn ngữ người dùng đã hỏi; vào thẳng nội dung, không mở đầu kiểu "Sửa lại", không nhắc tới bản trước hay lời nhắc này.${more ? `\n<file path="${half![1]}">\n${more}\n</file>` : ""}`;
+    this.evidence = (this.evidence + "\n" + found + "\n" + more).slice(-80_000);
+    return `${NUDGE_HEAD} ${why.join(" ")} Sau đó viết lại TOÀN BỘ câu trả lời, gọn, đúng ngôn ngữ người dùng đã hỏi; vào thẳng nội dung, không mở đầu kiểu "Sửa lại", không nhắc tới bản trước hay lời nhắc này.${more ? `\n<file path="${half![1]}">\n${more}\n</file>` : ""}`;
   }
 
   /**

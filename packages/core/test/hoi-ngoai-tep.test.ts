@@ -142,6 +142,13 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     expect(nudges(llm)[0]).toContain("[[ke-hoach.md|đoạn 1]] Có 3 diễn giả.");
     expect((events.filter((e) => e.type === "turn_end").at(-1) as { final: string }).final).toBe("Có 3 diễn giả.");
   });
+  it("số hiệu đã bị nhắc mà vẫn giữ: lời nhắc không thành nguồn, nhắc lần hai rồi cảnh báo người dùng", async () => {
+    const t = "Không có để so, ví dụ xem Nghị định 999/2099/NĐ-CP.";
+    const { c, llm, events } = await makeController([{ text: t }, { text: t }, { text: t }], { env: env(), profile: "work" });
+    await c.send("@quy-che.md mức này so với Nhà nước thế nào?");
+    expect(nudges(llm)).toHaveLength(2);
+    expect(events.some((e) => e.type === "notice" && /chưa kiểm chứng: 999\/2099\/NĐ-CP/.test(e.text))).toBe(true);
+  });
   it("bị nhắc một lần rồi lại nêu số hiệu văn bản không có nguồn: nhắc thêm lần nữa để bỏ", async () => {
     const { c, llm } = await makeController([{ text: "Tài liệu không nêu." }, { text: "Không có để so. Thường theo Nghị định 999/2099/NĐ-CP." }, { text: "Không có văn bản nào của Nhà nước trong thư mục." }], { env: env(), profile: "work" });
     await c.send("@quy-che.md mức này so với Nhà nước thế nào?");

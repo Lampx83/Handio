@@ -82,6 +82,11 @@ const LAW_RE = /\d{1,4}\/(?:\d{4}\/)?(?:NĐ|TT|QĐ|QH|NQ|CV|CT|TTLT)[\p{Lu}\d-]*
 const ORG_RE = /(?<!\p{L})(?:ĐH|Đại học|Trường|Học viện|Công ty|Tập đoàn|Ngân hàng|Bệnh viện|Sở|University of)\s+(?:\p{Lu}[\p{L}.]*\s?){1,6}/u;
 const STATE_RE = /nhà nước|bộ tài chính|chính phủ|nghị định|thông tư|pháp luật|luật /iu;
 
+/** Số hiệu văn bản ("47/2021/NĐ-CP") có trong lời đáp mà không có trong nguồn. */
+export function lawNumbers(text: string, sources: string): string[] {
+  return [...new Set([...text.replace(/\*\*/g, "").matchAll(LAW_RE)].map((m) => m[0]).filter((x) => !sources.includes(x)))];
+}
+
 /**
  * Ngày, số hiệu văn bản và mức tiền của Nhà nước mà lời đáp nêu ra nhưng không có trong bất kỳ nguồn nào của cuộc trò chuyện: mô hình lấy từ trí nhớ,
  * thường đã cũ hoặc sai. Không cấm nêu, chỉ bắt tìm trong tệp trước và nói rõ là chưa kiểm chứng.
@@ -90,7 +95,7 @@ export function unsourced(text: string, sources: string): string[] {
   const reply = text.replace(/\*\*/g, "");
   const out: string[] = [], known = dates(sources);
   for (const [k, raw] of dates(reply)) if (!known.has(k)) out.push(raw);
-  for (const m of reply.matchAll(LAW_RE)) if (!sources.includes(m[0])) out.push(m[0]);
+  out.push(...lawNumbers(reply, sources));
   if (STATE_RE.test(reply) && STATE_RE.test(reply.split("\n").filter((l) => bigs(l).length).join("\n"))) {
     const src = [...bigs(sources), ...plain(sources)];
     const derived = (n: number) => src.some((a) => a === n || (n > a && n % a === 0 && n / a <= 31) || src.some((b) => a - b === n || a + b === n));
