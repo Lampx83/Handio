@@ -21,7 +21,7 @@
     "@neu/agent-core": "*",
     "@neu/agent-env-node": "*",
     "@neu/agent-ui": "*",
-    "electron": "^44.13.3",
+    "electron": "44.13.3",
     "electron-builder": "^26.18.0",
     "jose": "^6.2.12"
   },
