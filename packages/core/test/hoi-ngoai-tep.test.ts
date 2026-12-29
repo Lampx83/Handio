@@ -98,6 +98,9 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     // cộng nhẩm từ bảng, có dấu ** của Markdown
     expect(oddFigures("Phòng Truyền thông chi **47.550.000 đồng**, cao hơn Phòng Tổng hợp (37.200.000 đồng)", "13400000 8750000 12300000 10100000 37.200.000")).toEqual(["47.550.000"]);
     expect(oddFigures("**Tổng cộng: 23.200.000 đồng**", KP)).toEqual(["23.200.000"]);
+    // tổng sai tình cờ là bội của một khoản (5 × 6.000.000), phần trăm lại chia trên tổng sai ấy
+    expect(oddFigures("Thù lao diễn giả, với **9.000.000 đồng**, chiếm **30%** tổng kinh phí.\n\nTổng kinh phí là 30.000.000 đồng.", KP)).toEqual(expect.arrayContaining(["30%", "30.000.000"]));
+    expect(oddFigures("Tiền ăn 180.000 × 3 ngày.\nTổng tiền ăn: 540.000 đồng", "ăn 180.000 đồng, ở 550.000 đồng")).toEqual([]);
     expect(oddFigures("Ví dụ dự toán 10.000.000 đồng thì được ứng 7.000.000 đồng.", KP)).toEqual([]); // số tròn làm ví dụ
     expect(oddFigures("Nên cảnh báo khi chi tới 80% định mức.", KP)).toEqual([]);
     expect(oddFigures("Tổng cộng: 1.080.000 + 2.200.000 = 3.280.000 đồng", KP)).toEqual([]);

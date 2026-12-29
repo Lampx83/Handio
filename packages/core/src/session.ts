@@ -1331,7 +1331,7 @@ export class Agent {
   private askOnly = false;
   /** Như askOnly nhưng giữ nguyên tới hết lượt. */
   private question = false;
-  private answerChecked = false;
+  private answerChecked = 0;
   /** Lượt này đã tìm ngoài tệp đang mở chưa. */
   private searched = false;
   /** Lượt này đã đọc tiếp một tài liệu dài (có offset) chưa. */
@@ -1438,17 +1438,19 @@ export class Agent {
     return null;
   }
 
-  /** Tab Work, lượt chỉ trả lời: nhắc MỘT lần khi lời đáp mắc lỗi mà mã nhìn ra được (xem answer-check.ts). */
+  /** Tab Work, lượt chỉ trả lời: nhắc một lần (số tính sai: tối đa hai) khi lời đáp mắc lỗi mà mã nhìn ra được (xem answer-check.ts). */
   private async answerNudge(reply: string): Promise<string | null> {
     const s = this.s;
-    if (this.answerChecked || s.profile !== "work" || s.turnLog.lastEdit || !reply.trim()) return null;
+    if (this.answerChecked >= 2 || s.profile !== "work" || s.turnLog.lastEdit || !reply.trim()) return null;
     const why: string[] = [];
     const cites = await badCitations(s.ctx, reply).catch(() => null);
     if (cites?.bad.length) why.push(`Trích dẫn không có thật: ${cites.bad.slice(0, 4).join("; ")}. Ý nào có trong tài liệu thì dẫn đúng đoạn; ý nào là kiến thức chung hay gợi ý của bạn thì bỏ trích dẫn và nói rõ là gợi ý.`);
     const text = (m: ChatMessage) => (typeof m.content === "string" ? m.content : "");
     const sources = this.messages.filter((m) => m.role === "user" || m.role === "tool").map(text).join("\n");
     const odd = oddFigures(reply, sources);
-    if (odd.length) why.push(`Số không khớp phép tính nào từ số liệu nguồn: ${odd.join(", ")}. Tính lại từng số bằng calc hoặc table_stats, đừng tính nhẩm.`);
+    if (odd.length) why.push(`Số không khớp phép tính nào từ số liệu nguồn: ${odd.join(", ")}. GỌI calc (hoặc table_stats) để cộng đủ các khoản rồi mới chia phần trăm, đừng tính nhẩm và đừng chép lại số cũ.`);
+    // nhắc lần hai chỉ dành cho số còn tính sai: đó là lỗi chắc chắn, các lỗi khác nhắc thêm thường không khá hơn
+    if (this.answerChecked && !odd.length) return null;
     const loose = unsourced(reply, sources).filter((x) => !odd.includes(x));
     if (loose.length) why.push(`Không thấy trong nguồn nào: ${loose.join(", ")}. ${this.searched ? "" : "Nếu người dùng hỏi quy định hay hạn của đơn vị họ thì tìm trong thư mục trước (find_in_documents). "}Điều bạn chỉ nhớ hoặc tự nghĩ ra thì không được nêu như sự thật: bỏ con số, ngày, số hiệu ấy, nói rõ chưa tra được, cần xem loại văn bản nào hoặc hỏi ai; không có số để so thì không kết luận cao hay thấp; không gắn trích dẫn tài liệu của người dùng cho nó.`);
     // tài liệu dài chỉ mới có phần đầu trong ngữ cảnh: chưa đọc tiếp hay tìm thì mọi kết luận về nó đều có thể đã bị sửa ở phần sau
@@ -1463,7 +1465,7 @@ export class Agent {
       if (r.files > 1) why.push(`Bạn chưa tìm trong thư mục. Hệ thống vừa tìm giúp trong ${r.files} tài liệu với từ khoá "${words.join(", ")}": ${r.lines.length ? `\n${r.lines.join("\n")}\nDòng nào trả lời được câu hỏi thì dùng và dẫn đúng ký hiệu ở đầu dòng; không dòng nào đúng ý` : "không có dòng nào khớp. Khi ấy"} thì nói một câu là đã tìm trong thư mục mà không thấy, rồi chỉ người hoặc nơi có thể hỏi. Phần kiến thức chung trong câu trả lời thì giữ.`);
     }
     if (!why.length) return null;
-    this.answerChecked = true;
+    this.answerChecked++;
     return `[Hệ thống] Câu trả lời vừa rồi cần sửa trước khi chốt. ${why.join(" ")} Sau đó viết lại TOÀN BỘ câu trả lời, gọn, đúng ngôn ngữ người dùng đã hỏi; vào thẳng nội dung, không mở đầu kiểu "Sửa lại".${more ? `\n<file path="${half![1]}">\n${more}\n</file>` : ""}`;
   }
 
@@ -1643,7 +1645,8 @@ export class Agent {
     const cls = classifyPrompt(userText);
     this.task = { kind: cls.kind, redo: cls.redoCue && this.messages.length > 1, chars: typedText(userText).length, counts: COUNT_RE.test(typedText(userText)) };
     this.askOnly = this.question = this.depth === 0 && asksOnly(typedText(userText));
-    this.answerChecked = this.searched = this.readOn = false;
+    this.answerChecked = 0;
+    this.searched = this.readOn = false;
     this.firstCall = true;
     this.fixing = this.skipThink = false;
     this.autoThinks = this.failsInRow = 0;

@@ -35,11 +35,20 @@ export function oddFigures(reply: string, sources: string): string[] {
   const src = [...new Set([...bigs(sources), ...plain(sources)])].slice(0, 400);
   if (src.length < 2) return [];
   const known = new Set(src), said = bigs(reply), odd: string[] = [];
-  const pool = [...new Set([...said, ...src.slice(0, 120)])];
+  const lines = reply.replace(/\*\*/g, "").split("\n");
   const srcSeq = [...bigs(sources), ...plain(sources)].slice(0, 2000);
   const near3 = (n: number) => String(n).replace(/0+$/, "").length >= 3; // 47.550.000 là kết quả tính; 10.000.000 là số lấy làm ví dụ
-  const derived = (n: number) => known.has(n) || src.some((a) => n > a && n % a === 0 && n / a <= 400) || pool.some((a) => a > n && pool.includes(a - n) && known.has(a)) || isRunSum(n, srcSeq) || isRunSum(n, said.filter((x) => x !== n));
-  for (const line of reply.replace(/\*\*/g, "").split("\n")) {
+  const shown = /\d\s?[×x*]\s?\d/.test(reply); // có viết phép nhân ra
+  // "Tổng 30.000.000" không được coi là 5 × 6.000.000 khi lời đáp không hề nhân gì: bội số chỉ tính cho dòng tổng nếu phép nhân được viết ra
+  const derived = (n: number, sum = false) => known.has(n) || ((!sum || shown) && src.some((a) => n > a && n % a === 0 && n / a <= 400)) || src.some((a) => a > n && (known.has(a - n) || said.includes(a - n))) || isRunSum(n, srcSeq) || isRunSum(n, said.filter((x) => x !== n));
+  const isSum = (line: string, nums: number[]) => nums.length === 1 && /\btong\b/.test(fold(line));
+  const wrong = new Set(lines.flatMap((line) => {
+    const nums = bigs(line), sum = isSum(line, nums);
+    return /[×x*+=]/.test(line.replace(/\p{L}+/gu, "")) ? [] : nums.filter((n) => (sum || near3(n)) && !derived(n, sum));
+  }));
+  // phần trăm chia trên một tổng sai thì cũng sai, dù tự nó khớp
+  const pool = [...new Set([...said, ...src.slice(0, 120)])].filter((n) => !wrong.has(n));
+  for (const line of lines) {
     const nums = bigs(line);
     if (!nums.length) continue;
     for (const m of line.matchAll(/(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s?%/g)) {
@@ -49,8 +58,7 @@ export function oddFigures(reply: string, sources: string): string[] {
       const near = (x: number) => Math.abs(x * 100 - p) <= tol;
       if (!pool.some((b) => b > 0 && pool.some((a) => a !== b && (near(a / b) || near(Math.abs(a - b) / b))))) odd.push(raw + "%");
     }
-    const sums = /\btong\b/.test(fold(line)) && nums.length === 1;
-    if (!/[×x*+=]/.test(line.replace(/\p{L}+/gu, ""))) for (const n of nums) if ((sums || near3(n)) && !derived(n)) odd.push(n.toLocaleString("vi-VN"));
+    for (const n of nums) if (wrong.has(n)) odd.push(n.toLocaleString("vi-VN"));
   }
   return [...new Set(odd)].slice(0, 6);
 }
