@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryEnv, office, PROFILES } from "../src";
 import { asksOnly, ATTACH_MARK, classifyPrompt, typedText } from "../src/task-profile";
-import { askHint, claimsEdit, claimsSearch, keywords, oddFigures, saysMissing, unsourced, wrongPeriod } from "../src/answer-check";
+import { askHint, claimsEdit, claimsSearch, keywords, oddFigures, offersToLook, saysMissing, unsourced, wrongPeriod } from "../src/answer-check";
 import { makeController } from "./helpers";
 
 describe("phân biệt câu hỏi với việc cần làm", () => {
@@ -208,4 +208,16 @@ describe("báo đã sửa tệp mà chưa làm gì", () => {
 it("kể cách làm của một trường có thật mà nguồn không nói tới", () => {
   expect(unsourced("Ví dụ: Đại học Kinh tế thường dùng cách này.", "kế hoạch hội thảo")).toEqual(["cách làm của Đại học Kinh…"]);
   expect(unsourced("Bạn liên hệ Phòng Tổng hợp của Trường.", "kế hoạch")).toEqual([]);
+});
+
+it("nói chưa thấy rồi mời đi tìm: phải tự tìm luôn, nhắc được cả lần hai", async () => {
+  expect(offersToLook("Trong thư mục có file `quy-che.docx`, tôi có thể đọc file này. Bạn có muốn tôi kiểm tra không?")).toBe(true);
+  expect(offersToLook("Bạn cần hỏi phòng kế toán. Bạn có muốn tôi soạn email hỏi giúp không?")).toBe(false);
+  const env = new MemoryEnv("/ws", { "chi-phi.csv": "a,1\n", "quy-che.md": "Tiền ăn đi công tác: 180.000 đồng một ngày\n" });
+  const offer = { text: "Tài liệu chưa nêu mức chi. Tôi có thể đọc file quy-che.md. Bạn có muốn tôi kiểm tra không?" };
+  const { c, llm } = await makeController([offer, offer, { calls: [{ name: "find_in_documents", args: { query: "tiền ăn" } }] }, { text: "180.000 đồng [[quy-che.md|¶1]]." }], { profile: "work", env, settings: { mode: "auto", review: false } } as any);
+  await c.send("@chi-phi.csv Tiền ăn công tác một ngày được bao nhiêu nhỉ?");
+  expect(String(llm.calls[1].messages.at(-1)!.content)).toContain("180.000");
+  expect(String(llm.calls[2].messages.at(-1)!.content)).toContain("Đừng hỏi: GỌI find_in_documents");
+  expect(llm.calls.length).toBe(4);
 });

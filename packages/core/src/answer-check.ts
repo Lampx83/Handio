@@ -13,6 +13,10 @@ const CLAIM_RE = /\bda (kiem tra|tim|ra soat|doc|tra cuu|xem)( \S+){0,4} (cac|ta
 /** Lời đáp khoe đã tìm hay đã đọc các tệp khác. */
 export const claimsSearch = (reply: string): boolean => CLAIM_RE.test(fold(reply).replace(/[*_`]/g, "").replace(/\s+/g, " "));
 
+const OFFER_RE = /\b(ban|anh|chi|thay|co) (co )?(muon|can) (toi|minh|em) (kiem tra|doc|tim|xem|tra|ra soat)|\b(toi|minh|em) co the (doc|tim|kiem tra|xem|mo)( \S+){0,6} (file|tep|tai lieu|thu muc)|\bwould you like me to (check|read|search|look)/;
+/** Lời đáp nói chưa thấy rồi MỜI đi đọc hay tìm trong thư mục, thay vì tự làm. */
+export const offersToLook = (reply: string): boolean => OFFER_RE.test(fold(reply).replace(/[*_`]/g, "").replace(/\s+/g, " "));
+
 const DID_RE = /^(?:[\s>#*_\-\d.]|\p{Extended_Pictographic}|\uFE0F|(?:toi|minh|em)\s)*(?:da|vua) (?:hoan thanh |xong )?(?:viec )?(?:them|sua|tao|cap nhat|xoa|doi|ghi|luu|chinh|chen|bo sung|thay|go bo|viet)\b/u;
 const FILE_RE = /[\p{L}\p{N}_-]\.(?:html?|css|jsx?|tsx?|py|json|md|txt|csv|docx|xlsx|pptx|pdf|svg|java|php|sql|vue)\b/iu;
 /** Lời đáp báo đã sửa hay tạo tệp ("Đã thêm nút vào app.js") ngay ở phần đầu. */
