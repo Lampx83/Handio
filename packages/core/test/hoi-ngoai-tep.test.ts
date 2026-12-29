@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryEnv, office, PROFILES } from "../src";
 import { asksOnly, ATTACH_MARK, classifyPrompt, typedText } from "../src/task-profile";
-import { askHint, claimsSearch, keywords, oddFigures, saysMissing, unsourced, wrongPeriod } from "../src/answer-check";
+import { askHint, claimsEdit, claimsSearch, keywords, oddFigures, saysMissing, unsourced, wrongPeriod } from "../src/answer-check";
 import { makeController } from "./helpers";
 
 describe("phân biệt câu hỏi với việc cần làm", () => {
@@ -185,4 +185,27 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     await c.send("@quy-che.md muốn giảm tiền công tác thì nên làm gì?");
     expect(nudges(llm)[0]).toContain("Trích dẫn không có thật");
   });
+});
+
+describe("báo đã sửa tệp mà chưa làm gì", () => {
+  it.each(["Đã thêm nút \"Xoá\" vào `app.js` và cập nhật `index.html`.", "✅ Đã tạo file **bao-cao.docx** cho bạn.", "Xong.\n- Đã sửa tiêu đề trong index.html"])("nhận ra: %s", (t) => expect(claimsEdit(t)).toBe(true));
+  it.each(["Đã viết 3 câu chúc cho chị Hoa.", "Hàm luu() trong app.js lưu danh sách.", "Ban đầu hạn là 25/01, sau đó đã sửa thành 05/02 (bien-ban.docx).", "Bạn nên thêm nút vào app.js."])("không nhầm: %s", (t) => expect(claimsEdit(t)).toBe(false));
+  const fake = { text: "Đã thêm nút Xoá vào app.js." };
+  it("bị nhắc một lần rồi làm thật", async () => {
+    const { c, env, llm } = await makeController([fake, { calls: [{ name: "write_file", args: { path: "nut.js", content: "x" } }] }, { text: "Đã thêm nút Xoá vào nut.js." }], { profile: "design", settings: { mode: "auto", review: false } });
+    await c.send("Thêm nút Xoá vào trang");
+    expect(String(llm.calls[1].messages.at(-1)!.content)).toContain("CHƯA có tệp nào thay đổi");
+    expect(await env.stat("/ws/nut.js")).not.toBeNull();
+    expect(llm.calls.filter((x: any) => String(x.messages.at(-1)!.content).includes("CHƯA có tệp nào thay đổi")).length).toBe(1);
+  });
+  it("người dùng chỉ hỏi về việc đã làm thì không nhắc", async () => {
+    const { c, llm } = await makeController([fake], { profile: "work", settings: { mode: "auto", review: false } });
+    await c.send("Lúc nãy là vì sao?");
+    expect(llm.calls.length).toBe(1);
+  });
+});
+
+it("kể cách làm của một trường có thật mà nguồn không nói tới", () => {
+  expect(unsourced("Ví dụ: Đại học Kinh tế thường dùng cách này.", "kế hoạch hội thảo")).toEqual(["cách làm của Đại học Kinh…"]);
+  expect(unsourced("Bạn liên hệ Phòng Tổng hợp của Trường.", "kế hoạch")).toEqual([]);
 });

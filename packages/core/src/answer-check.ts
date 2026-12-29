@@ -13,6 +13,11 @@ const CLAIM_RE = /\bda (kiem tra|tim|ra soat|doc|tra cuu|xem)( \S+){0,4} (cac|ta
 /** Lời đáp khoe đã tìm hay đã đọc các tệp khác. */
 export const claimsSearch = (reply: string): boolean => CLAIM_RE.test(fold(reply).replace(/[*_`]/g, "").replace(/\s+/g, " "));
 
+const DID_RE = /^(?:[\s>#*_\-\d.]|\p{Extended_Pictographic}|\uFE0F|(?:toi|minh|em)\s)*(?:da|vua) (?:hoan thanh |xong )?(?:viec )?(?:them|sua|tao|cap nhat|xoa|doi|ghi|luu|chinh|chen|bo sung|thay|go bo|viet)\b/u;
+const FILE_RE = /[\p{L}\p{N}_-]\.(?:html?|css|jsx?|tsx?|py|json|md|txt|csv|docx|xlsx|pptx|pdf|svg|java|php|sql|vue)\b/iu;
+/** Lời đáp báo đã sửa hay tạo tệp ("Đã thêm nút vào app.js") ngay ở phần đầu. */
+export const claimsEdit = (reply: string): boolean => FILE_RE.test(reply.slice(0, 600)) && reply.slice(0, 600).split("\n").some((l) => DID_RE.test(fold(l)));
+
 const BIG_RE = /(?<![\d.,])\d{1,3}(?:[.,]\d{3})+(?![\d]|[.,]\d)/g;
 const bigs = (t: string): number[] => [...t.matchAll(BIG_RE)].map((m) => Number(m[0].replace(/[.,]/g, "")));
 /** Số trong ô Excel không có dấu ngăn: 7200000. */
@@ -90,6 +95,7 @@ export function unsourced(text: string, sources: string): string[] {
     const org = ORG_RE.exec(line)?.[0];
     if (!org || sources.includes(org)) continue;
     for (const m of line.matchAll(/(?<![\d.,])\d{1,3}(?:[.,]\d+)?\s?%/g)) if (!sources.includes(m[0])) out.push(`${m[0]} (${org})`);
+    if (/ví dụ|chẳng hạn|như |thường|đã (?:làm|áp dụng|tổ chức|dùng)/iu.test(line)) out.push(`cách làm của ${org.trim()}…`);
   }
   return [...new Set(out)].slice(0, 6);
 }

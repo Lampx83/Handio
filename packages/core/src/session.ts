@@ -7,7 +7,7 @@ import { THINK_AUTO, thinkBudget } from "./effort";
 import { REVIEW_SCHEMA, namedFiles, parseReview, reviewPrompt } from "./reviewer";
 import { extOf, formatSections, isOfficeFile, isReadableDocument, readDocumentSections } from "./office/readdoc";
 import { relatedLines } from "./office/tools";
-import { askHint, claimsSearch, keywords, oddFigures, saysMissing, unsourced, wrongPeriod } from "./answer-check";
+import { askHint, claimsSearch, claimsEdit, keywords, oddFigures, saysMissing, unsourced, wrongPeriod } from "./answer-check";
 import { badCitations } from "./work-ctl";
 import { ATTACH_MARK, asksOnly, classifyPrompt, typedText, type TaskKind } from "./task-profile";
 import { LlmClient, LlmError, type ChatMessage, type ChatResult, type ToolSchema } from "./llm";
@@ -1089,6 +1089,9 @@ export class Agent {
   private mistakes = 0;
   private nudges = 0;
   private cutNudged = false;
+  /** Lượt này đã có thao tác nào đổi được gì đó (sửa tệp, chạy lệnh, công cụ ngoài, agent phụ) chạy xong chưa. */
+  private acted = false;
+  private claimNudged = false;
   private pageChecks = 0;
   private flowNudged = false;
   private lastReminder = 0;
@@ -1659,7 +1662,7 @@ export class Agent {
     this.doubts = [];
     if (this.depth === 0) await s.loadWindow();
     this.nudges = 0;
-    this.cutNudged = false;
+    this.cutNudged = this.acted = this.claimNudged = false;
     this.pageChecks = 0;
     this.flowNudged = false;
     this.pruneNoted = false;
@@ -1745,6 +1748,13 @@ export class Agent {
               this.messages.push({ role: "user", content: "[Hook Stop phản hồi]\n" + hr.message });
               continue;
             }
+          }
+          // báo "Đã thêm nút vào app.js" mà cả lượt chưa ghi gì: người dùng sẽ tin là xong
+          if (this.depth === 0 && !signal?.aborted && !this.claimNudged && !this.acted && !this.question && s.mode !== "plan" && claimsEdit(resp.content)) {
+            this.claimNudged = this.fixing = true;
+            s.emit({ type: "notice", level: "info", text: "Chưa có tệp nào thay đổi, đang làm tiếp…" });
+            this.messages.push({ role: "user", content: "[Hệ thống] Bạn báo đã sửa hoặc tạo tệp nhưng trong lượt này CHƯA có tệp nào thay đổi: bạn chưa gọi công cụ ghi nào. Hãy làm thật ngay bây giờ (edit_file, write_file hoặc công cụ tài liệu), kiểm lại, rồi mới báo cáo. Nếu bạn đang kể lại việc của lượt trước, hoặc người dùng không nhờ sửa tệp, thì viết lại câu trả lời cho đúng sự thật, không nói là vừa làm." });
+            continue;
           }
           const auto = this.depth === 0 && !signal?.aborted ? await this.autoPageCheck(signal) : null;
           if (auto) {
@@ -2209,6 +2219,7 @@ export class Agent {
       s.perms.tainted = true;
       if (s.perms.mode !== "bypass") s.emit({ type: "notice", level: "warn", text: `Đã nhận nội dung từ ${tool.kind === "mcp" ? "công cụ ngoài (MCP)" : "web/dịch vụ ngoài"} (không tin cậy). Trong lượt này mọi thao tác ghi file/chạy lệnh đều được hỏi lại, kể cả khi bạn đã bật tự động duyệt.` });
     }
+    if (ok && (!tool.readonly || name === "task")) this.acted = true;
     if (ok && (tool.kind === "edit" || tool.kind === "exec")) s.emit({ type: "files_changed", paths: target.rel ? [target.rel] : [] });
     if (ok && target.rel && ["read_file", "edit_file", "write_file", "list_dir"].includes(name)) await s.noteTouched(target.rel, name === "list_dir");
     if (s.hooks) {
