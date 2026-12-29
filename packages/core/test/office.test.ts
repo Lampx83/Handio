@@ -33,6 +33,10 @@ describe("Word", () => {
     expect(zip.file("word/document.xml")).toBeTruthy();
     expect(await zip.file("word/document.xml")!.async("string")).toContain('w:pgSz w:w="11906" w:h="16838"');
   });
+  it("chữ ký chỉ có tên, không có chức danh: vẫn tạo được", async () => {
+    const t = await docxToMarkdown(await createDocx({ content: "Trân trọng kính mời.", signature: { name: "Khach 01" } as never }));
+    expect(t).toContain("Khach 01");
+  });
   it("công văn có quốc hiệu, chữ ký, nơi nhận", async () => {
     const t = await docxToMarkdown(await createDocx({ content: "Nội dung.", title: "THÔNG BÁO", subtitle: "V/v họp", letterhead: { agency: "Khoa CNTT", place_date: "Hà Nội, ngày 1 tháng 1 năm 2026" }, signature: { role: "Trưởng khoa", name: "A" }, recipients: ["- Lưu VT"] }));
     for (const s of ["CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", "Độc lập - Tự do - Hạnh phúc", "KHOA CNTT", "THÔNG BÁO", "V/v họp", "TRƯỞNG KHOA", "Nơi nhận:", "- Lưu VT"]) expect(t).toContain(s);

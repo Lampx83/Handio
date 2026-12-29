@@ -313,7 +313,7 @@ export function officeTools(env: Env): Tool[] {
         return outlinePreview(ctx, a.path, describeDocx({ content: String(a.content ?? ""), title: a.title, letterhead: a.letterhead, signature: a.signature }));
       },
       async run(ctx, a) {
-        if (typeof a.content !== "string" || !a.content.trim()) throw new ToolError("Thiếu content (nội dung Markdown).");
+        if (typeof a.content !== "string" || !a.content.trim()) throw new ToolError(`Thiếu content: toàn bộ phần thân văn bản (Markdown) phải nằm trong tham số content. Lần gọi này chỉ có: ${Object.keys(a).join(", ") || "không có gì"}. Gọi lại với đủ path và content.`, "bad_args");
         const append = a.append === true;
         let abs: string, existed: boolean;
         let opts: Parameters<typeof createDocx>[0];
