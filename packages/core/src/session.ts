@@ -7,7 +7,7 @@ import { THINK_AUTO, thinkBudget } from "./effort";
 import { REVIEW_SCHEMA, namedFiles, parseReview, reviewPrompt } from "./reviewer";
 import { extOf, formatSections, isOfficeFile, isReadableDocument, readDocumentSections } from "./office/readdoc";
 import { relatedLines } from "./office/tools";
-import { askHint, claimsSearch, claimsEdit, keywords, lostTopic, offersForeign, offersToLook, lawNumbers, oddFigures, saysMissing, unsourced, wrongPeriod } from "./answer-check";
+import { askHint, claimsSearch, claimsEdit, keywords, lostTopic, offersForeign, offersToLook, lawNumbers, stateRates, oddFigures, saysMissing, unsourced, wrongPeriod } from "./answer-check";
 import { badCitations } from "./work-ctl";
 import { ATTACH_MARK, asksOnly, classifyPrompt, typedText, type TaskKind } from "./task-profile";
 import { LlmClient, LlmError, type ChatMessage, type ChatResult, type ToolSchema } from "./llm";
@@ -1450,10 +1450,11 @@ export class Agent {
   private sourceMessages(): ChatMessage[] {
     return this.messages.filter((m) => m.role === "tool" || (m.role === "user" && !(typeof m.content === "string" && m.content.startsWith(NUDGE_HEAD))));
   }
-  /** Số hiệu văn bản trong lời đáp mà không nguồn nào có, để giao diện cảnh báo khi đã nhắc mà mô hình vẫn nêu. */
-  unknownLaws(reply: string): string[] {
+  /** Số hiệu văn bản và mức tiền của Nhà nước trong lời đáp mà không nguồn nào có, để giao diện cảnh báo khi đã nhắc mà mô hình vẫn nêu. */
+  unverified(reply: string): string[] {
     if (this.s.profile !== "work") return [];
-    return lawNumbers(reply, this.sourceMessages().map((m) => (typeof m.content === "string" ? m.content : "")).join("\n") + "\n" + this.evidence);
+    const sources = this.sourceMessages().map((m) => (typeof m.content === "string" ? m.content : "")).join("\n") + "\n" + this.evidence;
+    return [...lawNumbers(reply, sources), ...stateRates(reply, sources).map((x) => `mức ${x} của Nhà nước`)];
   }
   /** Tab Work, lượt chỉ trả lời: nhắc một lần (số tính sai: tối đa hai) khi lời đáp mắc lỗi mà mã nhìn ra được (xem answer-check.ts). */
   private async answerNudge(reply: string): Promise<string | null> {
@@ -1482,7 +1483,7 @@ export class Agent {
     if (offers) why.push("Bạn mời đọc hoặc tìm trong thư mục, hoặc bảo người dùng tự mở tệp, mà chưa tự làm. Đừng hỏi: GỌI find_in_documents và read_document ngay bây giờ với tệp có khả năng chứa câu trả lời, rồi trả lời thẳng.");
     const loose = unsourced(reply, sources).filter((x) => !odd.includes(x));
     // số hiệu văn bản lấy từ trí nhớ gần như luôn sai: lần sửa trước mà lại đẻ ra số hiệu mới thì vẫn phải bỏ
-    const law = lawNumbers(reply, sources);
+    const law = [...lawNumbers(reply, sources), ...stateRates(reply, sources)];
     const lost = this.answerChecked > 0 && lostTopic(this.asks[0] ?? "", this.checkedReply, reply);
     if (this.answerChecked && !odd.length && !offers && !law.length && !lost) return null;
     if (lost) why.unshift(`Bản viết lại đã bỏ mất điều người dùng hỏi. Bản trước đó, dùng lại phần đúng của nó:\n"""\n${this.checkedReply.slice(0, 6000)}\n"""\n`);

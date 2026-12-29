@@ -40,6 +40,26 @@ function isRunSum(n: number, xs: number[]): boolean {
   return false;
 }
 
+/** Phép cộng, nhân viết ra trong lời đáp ("9.000.000 + 6.000.000 = …", "Tổng là T (a + b + c)") mà kết quả ghi bên cạnh không đúng: trả về kết quả sai ấy. */
+export function wrongSums(reply: string): number[] {
+  const N = "\\d{1,3}(?:[.,]\\d{3})+|\\d+", out: number[] = [];
+  const val = (x: string) => Number(x.replace(/[.,]/g, ""));
+  for (const line of reply.replace(/\*\*/g, "").replace(/\s?(?:đồng|đ|vnđ|vnd)(?!\p{L})/giu, "").split("\n")) {
+    if (/\d[.,]\d{1,2}(?!\d)/.test(line)) continue; // có số lẻ thập phân: không đủ chắc
+    for (const m of line.matchAll(new RegExp(`(?<![\\d.,+×x*/\\-–] ?)(?:${N})(?:\\s?[+×x*]\\s?(?:${N}))+(?!\\s?[+×x*/\\-–]|[\\d.,]\\d)`, "g"))) {
+      const big = bigs(m[0]);
+      if (!big.length) continue;
+      const r = m[0].split("+").reduce((sum, part) => sum + part.split(/[×x*]/).reduce((p, x) => p * val(x.trim()), 1), 0);
+      const after = new RegExp(`^\\s*=\\s*(${N})(?![\\d]|[.,]\\d)`).exec(line.slice(m.index! + m[0].length));
+      // không có dấu "=": chỉ xét dòng nói về tổng, với đúng một số khác nằm ngoài phép cộng
+      const rest = after || !m[0].includes("+") || !/tong/.test(fold(line)) ? [] : bigs(line.replace(m[0], " "));
+      const claimed = after ? val(after[1]) : rest.length === 1 ? rest[0] : undefined;
+      if (claimed !== undefined && claimed !== r) out.push(claimed);
+    }
+  }
+  return [...new Set(out)];
+}
+
 /**
  * Phần trăm và tổng trong lời đáp không suy ra được từ số liệu nguồn: gần như chắc là tính nhẩm sai. Trả về đúng chữ đã viết ("36%").
  * Chỉ xét dòng có cả số liệu lớn: "cảnh báo khi tới 80% định mức" là lời khuyên, không phải phép tính.
@@ -59,6 +79,7 @@ export function oddFigures(reply: string, sources: string): string[] {
     const nums = bigs(line), sum = isSum(line, nums);
     return /[×x*+=]/.test(line.replace(/\p{L}+/gu, "")) ? [] : nums.filter((n) => (sum || near3(n)) && !derived(n, sum));
   }));
+  for (const n of wrongSums(reply)) wrong.add(n);
   // phần trăm chia trên một tổng sai thì cũng sai, dù tự nó khớp
   const pool = [...new Set([...said, ...src.slice(0, 120)])].filter((n) => !wrong.has(n));
   for (const line of lines) {
@@ -81,6 +102,13 @@ const dates = (t: string): Map<string, string> => new Map([...t.matchAll(DATE_RE
 const LAW_RE = /\d{1,4}\/(?:\d{4}\/)?(?:NĐ|TT|QĐ|QH|NQ|CV|CT|TTLT)[\p{Lu}\d-]*/gu;
 const ORG_RE = /(?<!\p{L})(?:ĐH|Đại học|Trường|Học viện|Công ty|Tập đoàn|Ngân hàng|Bệnh viện|Sở|University of)\s+(?:\p{Lu}[\p{L}.]*\s?){1,6}/u;
 const STATE_RE = /nhà nước|bộ tài chính|chính phủ|nghị định|thông tư|pháp luật|luật /iu;
+
+/** Mức tiền đặt ngay sau "quy định của Nhà nước" mà không dòng nguồn nào nói đó là mức của Nhà nước. */
+export function stateRates(text: string, sources: string): string[] {
+  const known = new Set(sources.split("\n").filter((l) => STATE_RE.test(l)).flatMap(bigs));
+  const said = [...text.replace(/\*\*/g, "").matchAll(/(?:nhà nước|chính phủ|bộ tài chính)[^\d\n]{0,40}(\d{1,3}(?:[.,]\d{3})+)/giu)].map((m) => bigs(m[1])[0]);
+  return [...new Set(said)].filter((n) => !known.has(n)).map((n) => n.toLocaleString("vi-VN"));
+}
 
 const CASE_RE = /(?<!\p{L})một (?:trường|đơn vị|công ty|cơ quan|tổ chức|doanh nghiệp|sở|khoa|viện)(?!\p{L})[^.\n]{0,60}(?<!\p{L})(?:đã|từng)(?!\p{L})/iu;
 
@@ -106,8 +134,7 @@ export function unsourced(text: string, sources: string): string[] {
     for (const line of reply.split("\n")) if (STATE_RE.test(line) && !/\d\s?[×x*]\s?\d/.test(line)) for (const n of bigs(line)) if (!src.includes(n)) out.push(n.toLocaleString("vi-VN"));
   }
   // số đứng ngay sau "quy định của Nhà nước": nguồn phải nói số ấy là mức của Nhà nước, không phải mượn mức khác trong quy chế
-  const stateSrc = new Set(sources.split("\n").filter((l) => STATE_RE.test(l)).flatMap(bigs));
-  for (const m of reply.matchAll(/(?:nhà nước|chính phủ|bộ tài chính)[^\d\n]{0,40}(\d{1,3}(?:[.,]\d{3})+)/giu)) if (!stateSrc.has(bigs(m[1])[0]) && !out.includes(bigs(m[1])[0].toLocaleString("vi-VN"))) out.push(`${m[1]} (nói là mức của Nhà nước)`);
+  for (const x of stateRates(reply, sources)) if (!out.includes(x)) out.push(`${x} (nói là mức của Nhà nước)`);
   // "Ví dụ thực tế: một trường THPT đã thu hút 150 người": không nêu tên thì vẫn là chuyện dựng lên
   for (const line of reply.split("\n")) {
     if (!CASE_RE.test(line) || /giả sử|giả định|ví dụ giả/iu.test(line)) continue;

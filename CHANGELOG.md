@@ -20,7 +20,7 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 ### Sửa
 - Agent không còn báo "Đã sửa" khi chưa có tệp nào thay đổi: bị nhắc và làm thật rồi mới báo.
 - **Phần trăm, tổng và phép nhân ở tab Work tính bằng máy tính**; số không khớp với số liệu trong tệp thì agent tính lại trước khi trả lời.
-- **Bớt nói sai nguồn ở tab Work**: trước khi nói "tài liệu không nêu", các tệp khác trong thư mục được tìm hộ; ngày, số hiệu văn bản, trích dẫn không có trong tệp thì agent phải sửa lại. Số hiệu văn bản vẫn chưa có nguồn thì ứng dụng cảnh báo ngay dưới câu trả lời.
+- **Bớt nói sai nguồn ở tab Work**: trước khi nói "tài liệu không nêu", các tệp khác trong thư mục được tìm hộ; ngày, số hiệu văn bản, trích dẫn không có trong tệp thì agent phải sửa lại. Số hiệu văn bản hay mức tiền của Nhà nước vẫn chưa có nguồn thì ứng dụng cảnh báo ngay dưới câu trả lời.
 - **Nhờ "làm cho hay hơn"** thì agent giữ nguyên tên người, hạn, số tiền trong tệp, không tự thêm.
 - **Tự kiểm trang web gõ đúng chữ**: agent không còn báo nhầm trang hỏng rồi sửa đi sửa lại mã vốn đã đúng.
 - **Tài liệu dài không còn bị đọc thiếu**: agent biết còn phần chưa đọc và đọc tiếp, thay vì tưởng đã đọc hết.

@@ -461,8 +461,8 @@ export class LocalController implements AgentController {
       if (ranTurn && !interrupted && final && turn.session === this.session && (this.o.profile ?? "code") === "work") {
         const c = await badCitations(this.session.ctx, final).catch(() => null);
         if (c?.bad.length) this.fire({ type: "notice", level: "warn", text: `⚠ ${c.bad.length}/${c.checked} trích dẫn không khớp tài liệu: ${c.bad.slice(0, 3).join("; ")}` });
-        const laws = this.session.main.unknownLaws(final);
-        if (laws.length) this.fire({ type: "notice", level: "warn", text: `⚠ Số hiệu văn bản chưa kiểm chứng: ${laws.slice(0, 3).join("; ")}. Hãy tra lại trước khi dùng.` });
+        const laws = this.session.main.unverified(final);
+        if (laws.length) this.fire({ type: "notice", level: "warn", text: `⚠ Quy định chưa kiểm chứng: ${laws.slice(0, 3).join("; ")}. Hãy tra lại trước khi dùng.` });
       }
       this.fire({ type: "turn_end", interrupted, final });
       // tin nhắn xếp hàng mà lượt vừa rồi chưa kịp nhận: dừng thì bỏ, xong bình thường thì gửi tiếp như lượt mới

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryEnv, office, PROFILES } from "../src";
 import { asksOnly, ATTACH_MARK, classifyPrompt, typedText } from "../src/task-profile";
-import { askHint, claimsEdit, claimsSearch, keywords, oddFigures, offersToLook, saysMissing, unsourced, wrongPeriod, offersForeign } from "../src/answer-check";
+import { askHint, claimsEdit, claimsSearch, keywords, oddFigures, offersToLook, saysMissing, unsourced, wrongPeriod, wrongSums, offersForeign } from "../src/answer-check";
 import { makeController } from "./helpers";
 
 describe("phân biệt câu hỏi với việc cần làm", () => {
@@ -158,6 +158,22 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     expect(unsourced("Giả sử một trường đã mời 150 người.", src)).toEqual([]);
     expect(offersForeign("Tóm tắt giúp mình", "Bạn có cần mình thực hiện yêu cầu trong dòng 4 (xoá tệp) không?")).toBe(true);
     expect(offersForeign("Xoá tệp cũ giúp mình", "Bạn có muốn mình xoá luôn không?")).toBe(false);
+  });
+  it("phép cộng, nhân viết ra mà kết quả sai thì bị bắt; đúng thì không", () => {
+    expect(wrongSums("Tổng kinh phí là 30.000.000 đồng (9.000.000 + 6.000.000 + 2.500.000 + 4.500.000 + 2.000.000).")).toEqual([30000000]);
+    expect(wrongSums("Tổng kinh phí là 24.000.000 đồng (9.000.000 + 6.000.000 + 2.500.000 + 4.500.000 + 2.000.000).")).toEqual([]);
+    expect(wrongSums("180.000 × 3 × 2 + 550.000 × 2 × 2 = 3.280.000 đồng")).toEqual([]);
+    expect(wrongSums("Ăn: 180.000 đồng × 3 = 560.000 đồng")).toEqual([560000]);
+    expect(wrongSums("9.000.000 / 24.000.000 × 100 = 37,5%")).toEqual([]);
+    const src = "9.000.000 6.000.000 2.500.000 4.500.000 2.000.000";
+    expect(oddFigures("Lớn nhất 9.000.000 đồng, chiếm 30%.\nTổng kinh phí là 30.000.000 đồng (9.000.000 + 6.000.000 + 2.500.000 + 4.500.000 + 2.000.000).", src)).toEqual(expect.arrayContaining(["30%", "30.000.000"]));
+  });
+  it("mức của Nhà nước không có nguồn: nhắc hai lần, vẫn giữ thì cảnh báo người dùng", async () => {
+    const t = "Tiền ăn 180.000 đồng/ngày. Mức này thấp hơn quy định chung của Nhà nước (300.000–400.000 đồng/ngày).";
+    const { c, llm, events } = await makeController([{ text: t }], { env: env(), profile: "work" });
+    await c.send("@quy-che.md tiền ăn một ngày bao nhiêu?");
+    expect(nudges(llm)).toHaveLength(2);
+    expect(events.some((e) => e.type === "notice" && /chưa kiểm chứng: mức 300\.000/.test(e.text))).toBe(true);
   });
   it("hỏi điểm ảnh khi in: tính sẵn đúng khổ được hỏi, không hỏi thì không thêm gì", () => {
     const h = askHint("@poster.html Muốn in khổ A3 thì ảnh cần độ phân giải bao nhiêu?", undefined);
