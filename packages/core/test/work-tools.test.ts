@@ -68,6 +68,11 @@ describe("trích dẫn nguồn có vị trí", () => {
     const d = await env.readBytes("/ws/a.docx");
     const x = await env.readBytes("/ws/b.xlsx");
     expect((await checkCitation(d, ".docx", "đoạn 9")).ok).toBe(false);
+    await run("create_docx", { path: "hai.docx", content: "Đoạn A.\n\nĐoạn B." });
+    const two = await env.readBytes("/ws/hai.docx");
+    expect((await checkCitation(two, ".docx", "đoạn 1-2")).ok).toBe(true); // khoảng và danh sách cũng là trích dẫn thật
+    expect((await checkCitation(d, ".docx", "đoạn 1, 9")).ok).toBe(false);
+    expect((await checkCitation(x, ".xlsx", "S")).ok).toBe(true); // cả trang tính
     expect((await checkCitation(d, ".docx", "slide 1")).ok).toBe(false);
     expect((await checkCitation(d, ".docx", "bậy bạ")).ok).toBe(false);
     expect((await checkCitation(x, ".xlsx", "S!A2")).ok).toBe(true);

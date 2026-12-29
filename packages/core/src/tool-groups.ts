@@ -3,6 +3,7 @@
  * từng chiếm ~15k token trước khi người dùng nói gì, khiến agent phải tóm tắt ngữ cảnh liên tục). Công cụ trong nhóm chỉ được đưa
  * vào lời gọi khi người dùng/kết quả công cụ gần đây nhắc tới chủ đề của nhóm, hoặc khi agent tự bật bằng `use_tools`.
  * Đã bật thì giữ nguyên đến hết phiên (danh sách công cụ ổn định, không nhấp nháy).
+ * `calc` KHÔNG nằm trong nhóm nào: lời nhắc dặn mọi phép tính phải qua nó, ẩn đi thì mô hình tính nhẩm và sai (đo 12/2026: 9/24 triệu ra 36%).
  */
 export interface ToolGroup {
   id: string;
@@ -32,9 +33,9 @@ export const TOOL_GROUPS: ToolGroup[] = [
   },
   {
     id: "utils",
-    label: "Tiện ích: ngày/hạn/ngày làm việc, âm lịch, số thành chữ, máy tính, CSV, email .eml, lịch .ics, so sánh văn bản, thống kê, che thông tin cá nhân",
-    tools: ["date_calc", "lunar_convert", "vn_text", "vn_number_words", "calc", "csv_convert", "create_ics", "create_eml", "text_diff", "doc_stats", "scan_pii", "redact_pii"],
-    match: /am lich|duong lich|lich am|so (thanh|sang) chu|bang chu|doc so|csv|\.ics|lich hen|\.eml|soan (email|mail|thu)|gui (email|mail)|so sanh|khac biet|dem (tu|chu|ky tu)|thong ke (van ban|tai lieu)|an thong tin|che thong tin|thong tin ca nhan|cccd|cmnd|tinh (ngay|tuoi|thoi han|tuan)|cong them|bao nhieu ngay|so ngay|ngay lam viec|may tinh|tinh toan/,
+    label: "Tiện ích: ngày/hạn/ngày làm việc, âm lịch, số thành chữ, CSV, email .eml, lịch .ics, so sánh văn bản, thống kê, che thông tin cá nhân",
+    tools: ["date_calc", "lunar_convert", "vn_text", "vn_number_words", "csv_convert", "create_ics", "create_eml", "text_diff", "doc_stats", "scan_pii", "redact_pii"],
+    match: /am lich|duong lich|lich am|so (thanh|sang) chu|bang chu|doc so|csv|\.ics|lich hen|\.eml|soan (email|mail|thu)|gui (email|mail)|so sanh|khac biet|dem (tu|chu|ky tu)|thong ke (van ban|tai lieu)|an thong tin|che thong tin|thong tin ca nhan|cccd|cmnd|tinh (ngay|tuoi|thoi han|tuan)|cong them|bao nhieu ngay|so ngay|ngay lam viec/,
     profiles: ["work", "design"],
   },
   {

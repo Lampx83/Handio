@@ -70,13 +70,14 @@ export function parseCitations(text: string): Citation[] {
 
 export type ParsedLoc = { kind: "para"; n: number } | { kind: "slide"; n: number } | { kind: "page"; n: number } | { kind: "cell"; sheet: string; col: number; row: number } | { kind: "row"; sheet: string; row: number };
 
+/** Nhận cả khoảng và danh sách ("đoạn 2-3", "trang 1, 4"): mở tới vị trí đầu tiên. */
 export function parseLoc(loc: string): ParsedLoc | null {
   const t = loc.trim();
-  let m = /^(?:đoạn|doan|¶|mục|dòng)\s*(\d{1,6})$/i.exec(t);
+  let m = /^(?:đoạn|doan|¶|mục|dòng)\s*(\d{1,6})(?:\s*(?:[-–,]|và)\s*¶?\d{1,6})*$/i.exec(t);
   if (m) return { kind: "para", n: +m[1] };
-  m = /^slide\s*(\d{1,5})$/i.exec(t);
+  m = /^slide\s*(\d{1,5})(?:\s*(?:[-–,]|và)\s*\d{1,5})*$/i.exec(t);
   if (m) return { kind: "slide", n: +m[1] };
-  m = /^(?:trang|tr\.?|page)\s*(\d{1,6})$/i.exec(t);
+  m = /^(?:trang|tr\.?|page)\s*(\d{1,6})(?:\s*(?:[-–,]|và)\s*\d{1,6})*$/i.exec(t);
   if (m) return { kind: "page", n: +m[1] };
   m = /^(.{1,60})!\$?([A-Za-z]{1,3})\$?(\d{1,7})(?::\$?[A-Za-z]{1,3}\$?\d{1,7})?$/.exec(t);
   if (m) return { kind: "cell", sheet: m[1].replace(/^'|'$/g, "").replace(/^Sheet\s*“(.*)”$/i, "$1"), col: colNumber(m[2]), row: +m[3] };
@@ -97,6 +98,11 @@ export interface CitationCheck {
 /** Vị trí `loc` có thật trong tài liệu không? (không đánh giá nội dung có đúng ý hay không). */
 export async function checkCitation(bytes: Uint8Array, ext: string, loc: string): Promise<CitationCheck> {
   const p = parseLoc(loc);
+  // dẫn cả trang tính: [[a.xlsx|Chi phí]]
+  if (!p && (ext === ".xlsx" || ext === ".xlsm")) {
+    const g = await readXlsxGrid(bytes, { maxRows: 1, maxCols: 1 }).catch(() => []);
+    if (g.some((x) => x.name.toLowerCase() === loc.trim().toLowerCase())) return { ok: true, label: loc };
+  }
   if (!p) return { ok: false, label: loc, reason: "vị trí không hợp lệ" };
   if (p.kind === "cell" || p.kind === "row") {
     if (ext !== ".xlsx" && ext !== ".xlsm") return { ok: false, label: loc, reason: "không phải file Excel" };
@@ -116,6 +122,9 @@ export async function checkCitation(bytes: Uint8Array, ext: string, loc: string)
   const want = p.kind === "para" ? `đoạn ${p.n}` : p.kind === "slide" ? `slide ${p.n}` : `trang ${p.n}`;
   if ((p.kind === "para") !== (kind === "Word" || kind === "Văn bản")) return { ok: false, label: loc, reason: `không dùng được với tệp ${kind}` };
   const u = units.find((x) => x.loc === want);
+  const word = want.split(" ")[0];
+  const lost = (loc.match(/\d+/g) ?? []).slice(1).find((n) => !units.some((x) => x.loc === `${word} ${+n}`));
+  if (u && lost) return { ok: false, label: loc, reason: `không có ${word} ${lost} (tài liệu có ${units.length})` };
   return u ? { ok: true, label: want, snippet: u.text.replace(/\s+/g, " ").slice(0, 160) } : { ok: false, label: loc, reason: `không có ${want} (tài liệu có ${units.length})` };
 }
 

@@ -75,6 +75,10 @@ export function paragraphOffset(r: { sections: DocSection[] }, n: number): numbe
   return at ? at.index + at[1].length : -(full.match(/(^|\n)¶\d+[ \n]/g)?.length ?? 0) - 1;
 }
 
+/** Đọc dở mà đã thấy một câu trả lời thì mô hình dừng luôn, bỏ sót đoạn sửa đổi ở phần sau. */
+const unread = (seen: number, total: number): string =>
+  `\n⚠ MỚI ĐỌC ${Math.max(1, Math.min(99, Math.floor((seen / total) * 100)))}% tài liệu. Phần sau có thể sửa đổi hoặc bãi bỏ điều đã nêu ở trên. Trước khi trả lời về hạn, quyết định, con số hay "có/không có": đọc tiếp cho hết, hoặc find_in_documents các từ khoá của câu hỏi cùng các từ như "sửa đổi", "thay", "lùi", "điều chỉnh".`;
+
 export function formatSections(r: { kind: string; sections: DocSection[]; note?: string }, offset = 0, maxChars = 12000, cite = false): string {
   const numbered = cite && (r.kind === "Word" || r.kind === "Văn bản");
   const full = r.sections.map((s) => (s.label ? `## ${s.label}\n${s.text}` : numbered ? numberBlocks(s.text) : s.text)).join("\n\n");
@@ -84,7 +88,7 @@ export function formatSections(r: { kind: string; sections: DocSection[]; note?:
     `[${r.kind} — ${full.length} ký tự${r.kind === "Word" || r.kind === "Văn bản" ? `, ${measure(full).words} từ` : ""}]\n` +
     (r.note ? `⚠ ${r.note}\n` : "") +
     slice +
-    (rest > 0 ? `\n… (còn ${rest} ký tự; đọc tiếp bằng offset=${offset + slice.length})` : "")
+    (rest > 0 ? `\n… (còn ${rest} ký tự; đọc tiếp bằng offset=${offset + slice.length})${unread(offset + slice.length, full.length)}` : "")
   );
 }
 

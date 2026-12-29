@@ -224,6 +224,14 @@ describe("check_page: các bước tương tác (steps)", () => {
     expect(parsePageSteps(undefined)).toEqual([]);
   });
 
+  it("gõ chữ mà để chữ ở text thay vì value: vẫn gõ đúng chữ ấy; thiếu hẳn thì báo lỗi, không lặng lẽ gõ rỗng", () => {
+    expect(parsePageSteps([{ action: "type", selector: "#moi", text: "Mua sữa" }])).toEqual([{ action: "type", selector: "#moi", value: "Mua sữa" }]);
+    expect(parsePageSteps([{ action: "type", text: "Thêm việc", value: "Mua sữa" }])).toEqual([{ action: "type", text: "Thêm việc", value: "Mua sữa" }]);
+    expect(parsePageSteps([{ action: "type", selector: "#moi", value: "" }])).toEqual([{ action: "type", selector: "#moi", value: "" }]); // cố ý xoá trắng ô
+    expect(() => parsePageSteps([{ action: "type", selector: "#moi" }])).toThrow(/Bước 1 \(type\) thiếu value/);
+    expect(() => parsePageSteps([{ action: "type", text: "Thêm việc" }])).toThrow(/thiếu value/);
+  });
+
   it("từ chối: quá 8 bước, thiếu đích bấm, action lạ, không phải mảng", () => {
     expect(() => parsePageSteps(Array.from({ length: 9 }, () => ({ action: "wait", ms: 1 })))).toThrow(/Tối đa 8 bước/);
     expect(() => parsePageSteps([{ action: "click" }])).toThrow(/Bước 1 \(click\) cần selector/);
