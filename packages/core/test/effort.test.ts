@@ -14,6 +14,7 @@ describe("khi nào suy luận", () => {
     expect(think({ kind: "followup" })).toBe(0);
     expect(think({ kind: "explain", chars: 40 })).toBe(0);
     expect(think({ kind: "explain", chars: 400 })).toBe(THINK_AUTO);
+    expect(think({ kind: "explain", chars: 40, counts: true })).toBe(THINK_AUTO); // "chiếm bao nhiêu phần trăm?"
     expect(think({ first: false })).toBe(0);
   });
   it("đang kẹt hoặc đang sửa theo góp ý: có, nhưng không quá số lần cho phép", () => {

@@ -21,6 +21,8 @@ export interface ThinkInput {
   redo: boolean;
   /** Độ dài yêu cầu (ký tự). */
   chars: number;
+  /** Câu hỏi phải tính hoặc so sánh số. */
+  counts?: boolean;
   /** Hai thao tác gần nhất đều lỗi, hoặc đang làm lại y nguyên một thao tác. */
   failing: boolean;
   /** Vừa bị nhắc sửa kết quả (người soát, tệp thiếu). */
@@ -37,6 +39,6 @@ export function thinkBudget(i: ThinkInput): number {
   if (!i.first) return 0;
   if (i.redo) return THINK_AUTO;
   if (i.kind === "followup") return 0;
-  if (i.kind === "explain" || i.kind === "other") return i.chars >= 160 ? THINK_AUTO : 0;
+  if (i.kind === "explain" || i.kind === "other") return i.chars >= 160 || i.counts ? THINK_AUTO : 0;
   return i.chars >= 40 ? THINK_AUTO : 0; // "sửa tiêu đề": khỏi nghĩ
 }

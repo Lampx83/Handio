@@ -5,7 +5,9 @@ import { brandText } from "./brand";
 import type { Env, PageStep } from "./env";
 import { THINK_AUTO, thinkBudget } from "./effort";
 import { REVIEW_SCHEMA, namedFiles, parseReview, reviewPrompt } from "./reviewer";
-import { extOf, formatSections, isOfficeFile, readDocumentSections } from "./office/readdoc";
+import { extOf, formatSections, isOfficeFile, isReadableDocument, readDocumentSections } from "./office/readdoc";
+import { askHint, oddFigures, saysMissing, unsourced } from "./answer-check";
+import { badCitations } from "./work-ctl";
 import { ATTACH_MARK, asksOnly, classifyPrompt, typedText, type TaskKind } from "./task-profile";
 import { LlmClient, LlmError, type ChatMessage, type ChatResult, type ToolSchema } from "./llm";
 import { loadDesignMd } from "./design-md";
@@ -65,6 +67,8 @@ const BULKY_ARGS = new Set(["write_file", "edit_file", "create_docx", "create_xl
 /** Dấu vết thay cho đối số lớn của lời gọi cũ. Mô hình yếu hay chép lại nó làm nội dung (đã gặp: styles.css 16k ký tự bị ghi đè còn một dòng). */
 const prunedArgNote = (n: number) => `[${n} ký tự đã ghi vào tệp; lược bớt khỏi lịch sử để tiết kiệm ngữ cảnh, đọc lại bằng read_file nếu cần]`;
 const PRUNED_ARG_RE = /ký tự đã ghi vào tệp; lược bớt khỏi lịch sử/;
+/** Câu hỏi phải tính hoặc so sánh số: nghĩ trước rồi mới viết, vì viết kết luận trước thì tính sau là sai. */
+const COUNT_RE = /bao nhiêu|phần trăm|%|tỷ lệ|tỉ lệ|trung bình|tổng|nhiều nhất|ít nhất|cao nhất|thấp nhất|cao hay thấp|how (much|many)|percent/iu;
 const MAX_TOOL_CHARS = 12000;
 /** Đặt ngay cạnh tệp đính kèm: lời nhắc hệ thống ở xa, mô hình đọc xong tệp là chỉ trả lời trong phạm vi tệp ấy. */
 const ATTACH_NOTE = "[Tệp trên là bối cảnh, KHÔNG phải ranh giới của câu trả lời. Hỏi kiến thức chung thì trả lời thẳng, đầy đủ. Hỏi điều của đơn vị mà tệp này không có thì tìm ở các tệp khác trong thư mục rồi mới được nói là không có.]";
@@ -764,8 +768,17 @@ export class Session {
         }
         continue;
       }
-      if (isOfficeFile(rel) || /\.pdf$/i.test(rel)) {
-        blocks.push(`<file path="${rel}">(chưa đọc: gọi ${this.tools.has("read_document") ? "read_document" : "read_file"} với đúng path này khi câu hỏi cần tới)</file>`);
+      // tab Work: đưa luôn phần đầu tài liệu (Word, Excel, PowerPoint, PDF, chữ) với số đoạn ¶ như read_document, để khỏi đoán nội dung và dẫn nguồn đúng chỗ
+      const doc = this.profile === "work" && (isOfficeFile(rel) || st.size <= 12_000) ? this.tools.get("read_document") : undefined;
+      if (doc || isOfficeFile(rel)) {
+        let text = "(chưa đọc: hãy đọc tệp này trước khi nói hay dẫn bất cứ điều gì về nó)";
+        try {
+          if (doc && total < 40_000) text = await doc.run(this.ctx, { path: rel, max_chars: 8000 }), names.push("@" + rel);
+        } catch (e) {
+          text = `(không đọc được: ${(e as Error).message})`;
+        }
+        total += text.length;
+        blocks.push(`<file path="${rel}">\n${text}\n</file>`);
         continue;
       }
       let body: string;
@@ -786,7 +799,22 @@ export class Session {
     }
     if (!blocks.length) return text;
     if (names.length) this.emit({ type: "notice", level: "info", text: "Đã đính kèm: " + names.join(", ") });
-    return `${text}${ATTACH_MARK} (tại thời điểm gửi):]\n${blocks.join("\n")}\n${ATTACH_NOTE}`;
+    return `${text}${ATTACH_MARK} (tại thời điểm gửi):]\n${blocks.join("\n")}\n${ATTACH_NOTE}${await this.otherFiles(found)}`;
+  }
+
+  /** Tab Work: tên các tài liệu khác trong thư mục, để hỏi điều không nằm trong tệp đang mở thì agent biết tìm ở đâu. */
+  async otherFiles(skip: string[]): Promise<string> {
+    if (this.profile !== "work") return "";
+    const seen = new Set(skip.map((x) => x.normalize("NFC")));
+    const out: string[] = [];
+    let n = 0;
+    for await (const f of walk(this.ctx, this.ctx.root)) {
+      if (++n > 2000) break;
+      const rel = relPath(this.ctx, f);
+      if (isReadableDocument(f) && !rel.startsWith(".") && !seen.has(rel.normalize("NFC"))) out.push(rel);
+      if (out.length > 30) break;
+    }
+    return out.length ? `\n[Tài liệu khác trong thư mục: ${out.slice(0, 30).join(", ")}${out.length > 30 ? ", …" : ""}]` : "";
   }
 
   /** Cây thư mục (sâu tối đa 2 cấp, tối đa 150 mục) cho `@thư_mục/`; bỏ thư mục sinh ra và tệp nhạy cảm. */
@@ -1290,6 +1318,11 @@ export class Agent {
   private reviews = 0;
   /** Lượt này người dùng chỉ hỏi: lần đầu định tạo hoặc sửa tệp thì nhắc trả lời trong khung chat đã. */
   private askOnly = false;
+  /** Như askOnly nhưng giữ nguyên tới hết lượt. */
+  private question = false;
+  private answerChecked = false;
+  /** Lượt này đã tìm ngoài tệp đang mở chưa. */
+  private searched = false;
   private clean = false;
   private reviewedAt = 0;
   /** Lần soát thứ hai còn nêu lỗi: agent sửa thêm một lần, không soát nữa mà báo người dùng những chỗ nên xem lại. */
@@ -1388,6 +1421,28 @@ export class Agent {
         : "[Hệ thống] Bạn vừa tạo hoặc sửa thiết kế nhưng chưa ĐỌC LẠI để kiểm tra. Hãy read_file tệp vừa ghi và chạy danh sách kiểm tra (không có <script>/tài nguyên ngoài, thẻ đã đóng, đúng khổ, dấu tiếng Việt đúng, chữ không tràn khung), sửa chỗ sai rồi mới báo cáo.";
     }
     return null;
+  }
+
+  /** Tab Work, lượt chỉ trả lời: nhắc MỘT lần khi lời đáp mắc lỗi mà mã nhìn ra được (xem answer-check.ts). */
+  private async answerNudge(reply: string): Promise<string | null> {
+    const s = this.s;
+    if (this.answerChecked || s.profile !== "work" || s.turnLog.lastEdit || !reply.trim()) return null;
+    const why: string[] = [];
+    const cites = await badCitations(s.ctx, reply).catch(() => null);
+    if (cites?.bad.length) why.push(`Trích dẫn không có thật: ${cites.bad.slice(0, 4).join("; ")}. Ý nào có trong tài liệu thì dẫn đúng đoạn; ý nào là kiến thức chung hay gợi ý của bạn thì bỏ trích dẫn và nói rõ là gợi ý.`);
+    const text = (m: ChatMessage) => (typeof m.content === "string" ? m.content : "");
+    const sources = this.messages.filter((m) => m.role === "user" || m.role === "tool").map(text).join("\n");
+    const odd = oddFigures(reply, sources);
+    if (odd.length) why.push(`Số không khớp phép tính nào từ số liệu nguồn: ${odd.join(", ")}. Tính lại từng số bằng calc hoặc table_stats, đừng tính nhẩm.`);
+    const loose = this.question ? unsourced(reply, sources).filter((x) => !odd.includes(x)) : [];
+    if (loose.length) why.push(`Không thấy trong nguồn nào: ${loose.join(", ")}. ${this.searched ? "" : "Nếu người dùng hỏi quy định hay hạn của đơn vị họ thì tìm trong thư mục trước (find_in_documents). "}Điều bạn chỉ nhớ thì không được nêu như sự thật: bỏ con số, ngày, số hiệu ấy và nói rõ chưa tra được, cần xem văn bản nào hoặc hỏi ai; không gắn trích dẫn tài liệu của người dùng cho nó.`);
+    if (!this.searched && saysMissing(reply)) {
+      const others = await s.otherFiles([]);
+      if (others) why.push(`Bạn nói tài liệu không có điều được hỏi nhưng chưa tìm ở các tệp khác.${others.replace("\n", " ")} Hãy tìm bằng find_in_documents với 2–3 từ khoá của câu hỏi, đọc tệp có vẻ đúng, rồi mới kết luận. Phần kiến thức chung trong câu trả lời thì giữ.`);
+    }
+    if (!why.length) return null;
+    this.answerChecked = true;
+    return `[Hệ thống] Câu trả lời vừa rồi cần sửa trước khi chốt. ${why.join(" ")} Sau đó viết lại TOÀN BỘ câu trả lời, gọn, đúng ngôn ngữ người dùng đã hỏi; vào thẳng nội dung, không mở đầu kiểu "Sửa lại".`;
   }
 
   /**
@@ -1541,7 +1596,7 @@ export class Agent {
         if (hr.context) userText += "\n\n[Thông tin thêm từ hook]\n" + hr.context;
       }
     }
-    const userMsg: ChatMessage = { role: "user", content: userText };
+    const userMsg: ChatMessage = { role: "user", content: userText + (this.depth === 0 ? askHint(userText, this.asks[0]) : "") };
     this.before = this.messages.filter((m) => m.role === "user" && s.isTurnStart(m)).map((m) => m.content ?? "").slice(-2);
     this.asks = [userText];
     if (this.depth === 0) s.ctx.request = userText;
@@ -1563,8 +1618,9 @@ export class Agent {
     this.undoMark = s.ctx.undoStack.length;
     this.mistakes = 0;
     const cls = classifyPrompt(userText);
-    this.task = { kind: cls.kind, redo: cls.redoCue && this.messages.length > 1, chars: typedText(userText).length };
-    this.askOnly = this.depth === 0 && asksOnly(typedText(userText));
+    this.task = { kind: cls.kind, redo: cls.redoCue && this.messages.length > 1, chars: typedText(userText).length, counts: COUNT_RE.test(typedText(userText)) };
+    this.askOnly = this.question = this.depth === 0 && asksOnly(typedText(userText));
+    this.answerChecked = this.searched = false;
     this.firstCall = true;
     this.fixing = this.skipThink = false;
     this.autoThinks = this.failsInRow = 0;
@@ -1671,6 +1727,12 @@ export class Agent {
           if (flow) {
             s.emit({ type: "notice", level: "info", text: "Đang thử bấm các nút chính của trang…" });
             this.messages.push({ role: "user", content: flow });
+            continue;
+          }
+          const recheck = this.depth === 0 && !signal?.aborted ? await this.answerNudge(resp.content) : null;
+          if (recheck) {
+            s.emit({ type: "notice", level: "info", text: "Đang kiểm tra lại câu trả lời…" });
+            this.messages.push({ role: "user", content: recheck });
             continue;
           }
           const nudge = this.depth === 0 && !signal?.aborted ? this.verifyNudge() : null;
@@ -1846,7 +1908,7 @@ export class Agent {
   }
 
   // trạng thái để quyết định có suy luận ở lần gọi kế tiếp không (xem effort.ts)
-  private task: { kind: TaskKind; redo: boolean; chars: number } = { kind: "other", redo: false, chars: 0 };
+  private task: { kind: TaskKind; redo: boolean; chars: number; counts?: boolean } = { kind: "other", redo: false, chars: 0 };
   private firstCall = false;
   private fixing = false;
   private skipThink = false;
@@ -2030,6 +2092,7 @@ export class Agent {
       return out;
     }
 
+    if (/^(find_in_documents|grep|glob|list_dir)$/.test(name)) this.searched = true;
     if (this.askOnly && tool.kind === "edit") {
       this.askOnly = false; // chỉ nhắc một lần: đoán sai thì agent gọi lại là được
       return "[Hệ thống] CHƯA chạy, chưa có tệp nào thay đổi: người dùng chỉ đang HỎI, chưa nhờ tạo hay sửa tệp. Hãy trả lời câu hỏi đầy đủ ngay trong khung chat; nếu một tệp sẽ có ích thì đề nghị ở câu cuối. Chỉ khi người dùng thật sự đã nhờ làm tệp thì gọi lại công cụ.";
