@@ -215,6 +215,9 @@ it("kể cách làm của một trường có thật mà nguồn không nói t�
 
 it("nói chưa thấy rồi mời đi tìm: phải tự tìm luôn, nhắc được cả lần hai", async () => {
   expect(offersToLook("Trong thư mục có file `quy-che.docx`, tôi có thể đọc file này. Bạn có muốn tôi kiểm tra không?")).toBe(true);
+  const handoff = "Tôi chưa tra được mức cụ thể trong các tài liệu của đơn vị. Bạn cần kiểm tra trong `quy-che.docx` hoặc hỏi bộ phận Kế toán.";
+  expect(saysMissing(handoff) && offersToLook(handoff)).toBe(true); // bảo người dùng tự mở tệp nằm ngay trong thư mục
+  expect(offersToLook("I have read plan.md and found no deadline.")).toBe(false);
   expect(offersToLook("Bạn cần hỏi phòng kế toán. Bạn có muốn tôi soạn email hỏi giúp không?")).toBe(false);
   const env = new MemoryEnv("/ws", { "chi-phi.csv": "a,1\n", "quy-che.md": "Tiền ăn đi công tác: 180.000 đồng một ngày\n" });
   const offer = { text: "Tài liệu chưa nêu mức chi. Tôi có thể đọc file quy-che.md. Bạn có muốn tôi kiểm tra không?" };

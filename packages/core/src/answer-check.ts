@@ -5,7 +5,7 @@
 import { fold } from "./office/readdoc";
 import { typedText } from "./task-profile";
 
-const MISSING_RE = /\b(khong|chua) (thay |co |he )?(neu|de cap|quy dinh|thay|co thong tin|co muc|co so|ghi|chua|liet ke|noi)\b|\bkhong (tim thay|xuat hien|nam trong|co (trong|o) (file|tep|tai lieu|thu muc|cac|quy che|ke hoach))|\bkhong co (thong tin|du lieu|noi dung|quy dinh|muc nao|ngay|so )|\b(does not|doesn't|not) (state|mention|specif|include|found|contain)/;
+const MISSING_RE = /\b(khong|chua) (thay |co |he )?(neu|de cap|quy dinh|thay|co thong tin|co muc|co so|ghi|chua|liet ke|noi|(tra|tim|xac dinh|biet) (duoc|ro))\b|\bkhong (tim thay|xuat hien|nam trong|co (trong|o) (file|tep|tai lieu|thu muc|cac|quy che|ke hoach))|\bkhong co (thong tin|du lieu|noi dung|quy dinh|muc nao|ngay|so )|\b(does not|doesn't|not) (state|mention|specif|include|found|contain)/;
 /** Lời đáp nói rằng tài liệu không có điều được hỏi (chỉ xét phần đầu: đó là kết luận; câu "không nêu riêng…" trong lưu ý ở cuối thì không tính). */
 export const saysMissing = (reply: string): boolean => MISSING_RE.test(fold(reply.slice(0, 300)).replace(/[*_`]/g, "").replace(/\s+/g, " "));
 
@@ -14,8 +14,12 @@ const CLAIM_RE = /\bda (kiem tra|tim|ra soat|doc|tra cuu|xem)( \S+){0,4} (cac|ta
 export const claimsSearch = (reply: string): boolean => CLAIM_RE.test(fold(reply).replace(/[*_`]/g, "").replace(/\s+/g, " "));
 
 const OFFER_RE = /\b(ban|anh|chi|thay|co) (co )?(muon|can) (toi|minh|em) (kiem tra|doc|tim|xem|tra|ra soat)|\b(toi|minh|em) co the (doc|tim|kiem tra|xem|mo)( \S+){0,6} (file|tep|tai lieu|thu muc)|\bwould you like me to (check|read|search|look)/;
-/** Lời đáp nói chưa thấy rồi MỜI đi đọc hay tìm trong thư mục, thay vì tự làm. */
-export const offersToLook = (reply: string): boolean => OFFER_RE.test(fold(reply).replace(/[*_`]/g, "").replace(/\s+/g, " "));
+const HANDOFF_RE = /\b(ban|anh|chi|thay|co) (co the |can |nen |hay |thu )+(tu )?(kiem tra|xem|doc|mo|tra|tim)( \S+){0,6} \S+\.(docx|xlsx|pptx|pdf|md|txt|csv)\b|\b(you|please) (\S+ ){0,3}(check|open)( \S+){0,4} \S+\.(docx|xlsx|pptx|pdf|md|txt|csv)\b/;
+/** Lời đáp nói chưa thấy rồi MỜI đi đọc hay tìm trong thư mục, hoặc bảo người dùng tự mở một tệp, thay vì tự làm. */
+export const offersToLook = (reply: string): boolean => {
+  const t = fold(reply).replace(/[*_`]/g, "").replace(/\s+/g, " ");
+  return OFFER_RE.test(t) || HANDOFF_RE.test(t);
+};
 
 const DID_RE = /^(?:[\s>#*_\-\d.]|\p{Extended_Pictographic}|\uFE0F|(?:toi|minh|em)\s)*(?:da|vua) (?:hoan thanh |xong )?(?:viec )?(?:them|sua|tao|cap nhat|xoa|doi|ghi|luu|chinh|chen|bo sung|thay|go bo|viet)\b/u;
 const FILE_RE = /[\p{L}\p{N}_-]\.(?:html?|css|jsx?|tsx?|py|json|md|txt|csv|docx|xlsx|pptx|pdf|svg|java|php|sql|vue)\b/iu;
