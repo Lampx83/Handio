@@ -142,6 +142,12 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     expect(nudges(llm)[0]).toContain("[[ke-hoach.md|đoạn 1]] Có 3 diễn giả.");
     expect((events.filter((e) => e.type === "turn_end").at(-1) as { final: string }).final).toBe("Có 3 diễn giả.");
   });
+  it("bị nhắc một lần rồi lại nêu số hiệu văn bản không có nguồn: nhắc thêm lần nữa để bỏ", async () => {
+    const { c, llm } = await makeController([{ text: "Tài liệu không nêu." }, { text: "Không có để so. Thường theo Nghị định 999/2099/NĐ-CP." }, { text: "Không có văn bản nào của Nhà nước trong thư mục." }], { env: env(), profile: "work" });
+    await c.send("@quy-che.md mức này so với Nhà nước thế nào?");
+    expect(nudges(llm)).toHaveLength(2);
+    expect(nudges(llm)[1]).toContain("999/2099/NĐ-CP");
+  });
   it("đã tìm rồi mà vẫn không có thì không nhắc; nhắc rồi vẫn thế thì thôi", async () => {
     const a = await makeController([{ calls: [{ name: "find_in_documents", args: { query: "điện thoại" } }] }, { text: "Các tài liệu không nêu số điện thoại." }], { env: env(), profile: "work" });
     await a.c.send("@ke-hoach.md số điện thoại diễn giả?");

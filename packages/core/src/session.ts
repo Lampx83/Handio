@@ -1455,11 +1455,13 @@ export class Agent {
     // nhắc lần hai chỉ dành cho số còn tính sai: đó là lỗi chắc chắn, các lỗi khác nhắc thêm thường không khá hơn
     const offers = !this.searched && saysMissing(reply) && offersToLook(reply);
     if (offers) why.push("Bạn mời đọc hoặc tìm trong thư mục, hoặc bảo người dùng tự mở tệp, mà chưa tự làm. Đừng hỏi: GỌI find_in_documents và read_document ngay bây giờ với tệp có khả năng chứa câu trả lời, rồi trả lời thẳng.");
-    if (this.answerChecked && !odd.length && !offers) return null;
+    const loose = unsourced(reply, sources).filter((x) => !odd.includes(x));
+    // số hiệu văn bản lấy từ trí nhớ gần như luôn sai: lần sửa trước mà lại đẻ ra số hiệu mới thì vẫn phải bỏ
+    const law = loose.filter((x) => /^\d+\/.*\p{Lu}/u.test(x));
+    if (this.answerChecked && !odd.length && !offers && !law.length) return null;
     // nguồn ở đây không gồm lời người dùng gõ (phần tệp đính kèm thì có), để "quý 3" trong câu hỏi không tự thành nguồn
     const period = wrongPeriod(this.asks[0] ?? "", reply, this.messages.filter((m) => m.role === "user" || m.role === "tool").map((m) => (m.role === "user" ? text(m).slice(typedText(text(m)).length) : text(m))).join("\n") + "\n" + [...text(this.turnMsg).matchAll(/@(\S+)/g)].map((m) => m[1]).join("\n"));
     if (period) why.push(`Người dùng hỏi ${period.asked} nhưng nguồn chỉ có ${period.have}: số bạn đưa ra không phải của ${period.asked}. Tìm trong thư mục (find_in_documents); không có thì nói thẳng là không có số liệu ${period.asked}, nói tệp đang có là của kỳ nào, và không ước lượng.`);
-    const loose = unsourced(reply, sources).filter((x) => !odd.includes(x));
     if (loose.length) why.push(`Không thấy trong nguồn nào: ${loose.join(", ")}. ${this.searched ? "" : "Nếu người dùng hỏi quy định hay hạn của đơn vị họ thì tìm trong thư mục trước (find_in_documents). "}Điều bạn chỉ nhớ hoặc tự nghĩ ra thì không được nêu như sự thật: bỏ con số, ngày, số hiệu ấy, nói rõ chưa tra được, cần xem loại văn bản nào hoặc hỏi ai; không có số để so thì không kết luận cao hay thấp; không gắn trích dẫn tài liệu của người dùng cho nó.`);
     // tài liệu dài chỉ mới có phần đầu trong ngữ cảnh: chưa đọc tiếp hay tìm thì mọi kết luận về nó đều có thể đã bị sửa ở phần sau
     const half = this.question && !this.searched && !this.readOn ? /<file path="([^"\n]+)">\n(?:(?!<\/file>)[\s\S])*?đọc tiếp bằng offset=(\d+)\)/.exec(text(this.turnMsg)) : null;
