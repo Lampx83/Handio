@@ -18,7 +18,9 @@ Mục "Chưa phát hành" là nơi ghi dần khi làm; `node scripts/version.mjs
 - **Cửa sổ ngữ cảnh theo máy chủ**: máy chủ cho dài hơn thì agent nhớ được nhiều hơn trong một cuộc trò chuyện, không cần chỉnh Cài đặt.
 
 ### Sửa
-- **Phần trăm và phép nhân ở tab Work tính bằng máy tính**, không còn tính nhẩm.
+- **Phần trăm, tổng và phép nhân ở tab Work tính bằng máy tính**; số không khớp với số liệu trong tệp thì agent tính lại trước khi trả lời.
+- **Bớt nói sai nguồn ở tab Work**: trước khi nói "tài liệu không nêu", các tệp khác trong thư mục được tìm hộ; ngày, số hiệu văn bản, trích dẫn không có trong tệp thì agent phải sửa lại.
+- **Nhờ "làm cho hay hơn"** thì agent giữ nguyên tên người, hạn, số tiền trong tệp, không tự thêm.
 - **Tự kiểm trang web gõ đúng chữ**: agent không còn báo nhầm trang hỏng rồi sửa đi sửa lại mã vốn đã đúng.
 - **Tài liệu dài không còn bị đọc thiếu**: agent biết còn phần chưa đọc và đọc tiếp, thay vì tưởng đã đọc hết.
 - **Sửa bảng Word đúng ô**: bảng có nhiều ô trống giống nhau trước đây có thể bị điền nhầm ô đầu tiên; thêm hàng không còn ra hàng trống; dấu `##`, `**` không lọt vào văn bản.
