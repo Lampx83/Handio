@@ -12,6 +12,14 @@ docker network create --internal "$NET" >/dev/null
 docker run -d --name "$CAU" --user root --network "$MANG" -v "$TEP_KHOA":/khoa:ro -v "$PWD/labs/agent-eval/server/proxy.mjs":/proxy.mjs:ro \
   -e MO_HINH="$MO_HINH" -e TEP_KHOA=/khoa --entrypoint node "$ANH" /proxy.mjs >/dev/null
 docker network connect --alias mo-hinh "$NET" "$CAU"
+# HOI_THOAI=1: chạy bộ hội thoại (chats.ts) thay cho các bài, một container, lần lượt từng câu
+if [ -n "${HOI_THOAI:-}" ]; then
+  chmod 777 "$RA"
+  docker run --rm --init --name "handio-eval-$TEN-chat" --network "$NET" --cpus 4 --memory 4g --shm-size 512m --cap-drop ALL --security-opt no-new-privileges \
+    -v "$RA":/ra -e HANDIO_BENCH_BASE_URL=http://mo-hinh:8000/v1 -e HANDIO_BENCH_KEY=khong-can -e HANDIO_BENCH_KEY_HEADER=x-khong-dung \
+    -e HANDIO_EVAL_SHA="${HANDIO_EVAL_SHA:-}" -e HANDIO_EVAL_SETTINGS="${HANDIO_EVAL_SETTINGS:-}" "$ANH" --chat ${ONLY:+--only "$ONLY"} --out /ra
+  exit
+fi
 mot_bai() {
   local id=$1; mkdir -p "$RA/$id"; chmod 777 "$RA/$id"
   docker run --rm --init --name "handio-eval-$TEN-$id" --network "$NET" --cpus 4 --memory 4g --shm-size 512m --cap-drop ALL --security-opt no-new-privileges \

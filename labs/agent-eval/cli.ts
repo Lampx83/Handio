@@ -8,6 +8,8 @@ import { runAgent } from "../code-bench/harness";
 import { missingRequirement, runAttempt, selfCheck, taskResult, type RunAgentFn } from "./runner";
 import { compareRuns, formatComparison, formatReport, mergeRuns, taskStats, type RunSummary } from "./stats";
 import { TASKS, type EvalTask } from "./tasks";
+import { CHATS } from "./chats";
+import { formatChats, runChat, type ChatResult } from "./chat-runner";
 
 const gitInfo = (root: string) => {
   const q = (c: string) => {
@@ -80,6 +82,25 @@ export async function main(args: string[], root: string): Promise<number> {
     console.log(bad ? `\n${bad}/${tasks.length} bộ chấm có vấn đề.` : `\nCả ${tasks.length} bộ chấm hoạt động đúng.`);
     fs.rmSync(outDir, { recursive: true, force: true });
     return bad ? 1 : 0;
+  }
+
+  if (args.includes("--chat")) {
+    const only = opt("--only", "").split(",").map((x) => x.trim()).filter(Boolean);
+    const cases = CHATS.filter((c) => !only.length || only.some((p) => c.id.startsWith(p)));
+    const conn = await connectModel({ retry: "node labs/agent-eval/run.mjs --chat --only A1" });
+    const settings = process.env.HANDIO_EVAL_SETTINGS ? JSON.parse(process.env.HANDIO_EVAL_SETTINGS) : undefined;
+    const pause = Number(opt("--pause", "3")) * 1000;
+    const results: ChatResult[] = [];
+    for (const c of cases) {
+      const r = await runChat(c, path.join(outDir, c.id), conn, { root, tmpDir: outDir, timeoutMs: Number(opt("--timeout-min", "10")) * 60_000, settings });
+      results.push(r);
+      fs.writeFileSync(path.join(outDir, "chats.json"), JSON.stringify({ stamp, ...gitInfo(root), model: conn.model, results }, null, 2));
+      fs.writeFileSync(path.join(outDir, "chats.md"), formatChats(CHATS, results));
+      console.log(`${c.id}: ${r.turns.map((t) => t.seconds + "s").join(" + ")}${r.changed.length ? " · " + r.changed.join("; ") : ""}${r.notices.length ? " · " + r.notices[0] : ""}`);
+      await new Promise((ok) => setTimeout(ok, pause)); // mô hình dùng chung: nghỉ giữa các câu
+    }
+    console.log(`\nĐọc và chấm: ${path.join(outDir, "chats.md")}`);
+    return 0;
   }
 
   // Chỉ tới đây mới cần mô hình thật. Chạy tuần tự vì máy chủ chỉ có một GPU.
