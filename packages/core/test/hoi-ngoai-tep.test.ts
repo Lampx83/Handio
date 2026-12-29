@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryEnv, office, PROFILES } from "../src";
 import { asksOnly, ATTACH_MARK, classifyPrompt, typedText } from "../src/task-profile";
-import { askHint, oddFigures, saysMissing, unsourced } from "../src/answer-check";
+import { askHint, claimsSearch, keywords, oddFigures, saysMissing, unsourced } from "../src/answer-check";
 import { makeController } from "./helpers";
 
 describe("phân biệt câu hỏi với việc cần làm", () => {
@@ -95,6 +95,10 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     expect(oddFigures("Kinh phí tổng cộng (tổng là 23.000.000 đồng)", KP)).toEqual(["23.000.000"]);
     expect(oddFigures("Thù lao: 9.000.000 đồng (37,5%)\nTổng kinh phí: 24.000.000 đồng", KP)).toEqual([]);
     expect(oddFigures("Tạm ứng tối đa 70%, tức 21.000.000 đồng", KP + "tối đa 70% dự toán 30.000.000")).toEqual([]);
+    // cộng nhẩm từ bảng, có dấu ** của Markdown
+    expect(oddFigures("Phòng Truyền thông chi **47.550.000 đồng**, cao hơn Phòng Tổng hợp (37.200.000 đồng)", "13400000 8750000 12300000 10100000 37.200.000")).toEqual(["47.550.000"]);
+    expect(oddFigures("**Tổng cộng: 23.200.000 đồng**", KP)).toEqual(["23.200.000"]);
+    expect(oddFigures("Ví dụ dự toán 10.000.000 đồng thì được ứng 7.000.000 đồng.", KP)).toEqual([]); // số tròn làm ví dụ
     expect(oddFigures("Nên cảnh báo khi chi tới 80% định mức.", KP)).toEqual([]);
     expect(oddFigures("Tổng cộng: 1.080.000 + 2.200.000 = 3.280.000 đồng", KP)).toEqual([]);
     expect(oddFigures("Truyền thông vượt 4.550.000 đồng, tức 11,4% định mức 40.000.000 đồng", "44550000 34350000 40.000.000")).toEqual([]);
@@ -109,20 +113,26 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     expect(askHint("Vì sao cần 3 báo giá?", "@a.docx Vì sao cần 3 báo giá")).toContain("hỏi lại đúng câu trước");
     expect(askHint("Còn tiền ở thì sao?", "Tiền ăn bao nhiêu?")).toBe("");
     expect(askHint("@a.md What is the registration deadline?", undefined)).toContain("answer in English");
+    expect(askHint(`@a.md Làm cho nó hay hơn đi${ATTACH_MARK} …`, undefined)).toContain("Giữ nguyên mọi dữ kiện");
     expect(askHint("mai hop luc may gio, o dau", undefined)).toBe("");
   });
   it("nhận ra câu nói rằng tài liệu không có", () => {
     expect(saysMissing("Tài liệu **quy-che.docx** không nêu thông tin về diễn giả")).toBe(true);
     expect(saysMissing("The plan does not state a deadline.")).toBe(true);
+    expect(saysMissing("Số điện thoại không có trong file ke-hoach.md")).toBe(true);
+    expect(claimsSearch("Không thấy trong các tài liệu khác (đã kiểm tra các tệp `a.docx`)")).toBe(true);
+    expect(claimsSearch("I searched the other files using keywords")).toBe(true);
+    expect(claimsSearch("Bạn nên kiểm tra các tệp khác")).toBe(false);
+    expect(keywords("@a.md À mà hội thảo sắp tới có mấy diễn giả, ai mở đầu?")).toEqual(expect.arrayContaining(["hoi", "thao", "dien", "gia"]));
     expect(saysMissing("Có 3 diễn giả, Trần Minh Khôi mở đầu.")).toBe(false);
   });
   const env = () => new MemoryEnv("/ws", { "quy-che.md": "# Quy chế\n\nTiền ăn 180.000 đồng.\n", "ke-hoach.md": "Có 3 diễn giả.\n" });
   const nudges = (llm: { calls: { messages: { role: string; content: unknown }[] }[] }) => llm.calls.at(-1)!.messages.filter((m) => m.role === "user" && String(m.content).startsWith("[Hệ thống] Câu trả lời vừa rồi cần sửa")).map((m) => String(m.content));
-  it("nói không có mà chưa tìm tệp khác: được nhắc một lần, kèm tên tệp", async () => {
-    const { c, llm, events } = await makeController([{ text: "Tài liệu không nêu." }, { calls: [{ name: "find_in_documents", args: { query: "diễn giả" } }] }, { text: "Có 3 diễn giả." }], { env: env(), profile: "work" });
+  it("nói không có mà chưa tìm tệp khác: hệ thống tự tìm và đưa kết quả vào, một lần", async () => {
+    const { c, llm, events } = await makeController([{ text: "Tài liệu không nêu." }, { text: "Có 3 diễn giả." }], { env: env(), profile: "work" });
     await c.send("@quy-che.md hội thảo có mấy diễn giả?");
     expect(nudges(llm)).toHaveLength(1);
-    expect(nudges(llm)[0]).toContain("ke-hoach.md");
+    expect(nudges(llm)[0]).toContain("[[ke-hoach.md|đoạn 1]] Có 3 diễn giả.");
     expect((events.filter((e) => e.type === "turn_end").at(-1) as { final: string }).final).toBe("Có 3 diễn giả.");
   });
   it("đã tìm rồi mà vẫn không có thì không nhắc; nhắc rồi vẫn thế thì thôi", async () => {
@@ -133,13 +143,25 @@ describe("soát lời đáp trước khi chốt (tab Work)", () => {
     await b.c.send("@ke-hoach.md số điện thoại diễn giả?");
     expect(b.llm.calls).toHaveLength(2);
   });
-  it("tài liệu dài mới xem phần đầu mà đã kết luận thì phải đọc tiếp; đã đọc tiếp thì thôi", async () => {
+  const bienBan = async (lines: number) => {
     const long = new MemoryEnv("/ws", {});
-    await long.writeBytes("/ws/bien-ban.docx", await office.createDocx({ content: "Hạn nộp 25/01/2027.\n\n" + "Nội dung họp dài dòng của các tổ.\n\n".repeat(600) + "Lùi hạn sang 05/02/2027." }));
-    const a = await makeController([{ text: "Ngày 25/01/2027." }, { calls: [{ name: "read_document", args: { path: "bien-ban.docx", offset: 8000 } }] }, { text: "Ngày 05/02/2027." }], { env: long, profile: "work" });
+    await long.writeBytes("/ws/bien-ban.docx", await office.createDocx({ content: "Hạn nộp 25/01/2027.\n\n" + "Nội dung họp dài dòng của các tổ.\n\n".repeat(lines) + "Lùi hạn sang 05/02/2027." }));
+    return long;
+  };
+  it("biên bản vài chục trang được đính kèm trọn, kể cả đoạn sửa đổi ở cuối", async () => {
+    const { c, llm } = await makeController([{ text: "Ngày 05/02/2027 [[bien-ban.docx|đoạn 602]]." }], { env: await bienBan(600), profile: "work", settings: { contextTokens: 98304 } });
+    await c.send("@bien-ban.docx chốt hạn nộp là ngày nào?");
+    expect(String(llm.calls[0].messages.at(-1)!.content)).toContain("Lùi hạn sang 05/02/2027");
+    expect(llm.calls).toHaveLength(1);
+  });
+  it("dài hơn nữa mà đã kết luận từ phần đầu: phần tiếp theo được đưa vào để xem lại; đã tự tìm thì thôi", async () => {
+    const env = await bienBan(300);
+    const a = await makeController([{ text: "Ngày 25/01/2027." }, { text: "Ngày 05/02/2027." }], { env, profile: "work", settings: { contextTokens: 32768 } });
     await a.c.send("@bien-ban.docx chốt hạn nộp là ngày nào?");
-    expect(nudges(a.llm)[0]).toMatch(/mới xem \d+% của bien-ban\.docx/);
-    const b = await makeController([{ calls: [{ name: "find_in_documents", args: { query: "hạn" } }] }, { text: "Ngày 05/02/2027 [[bien-ban.docx|đoạn 602]]." }], { env: long, profile: "work" });
+    expect(String(a.llm.calls[0].messages.at(-1)!.content)).not.toContain("Lùi hạn sang");
+    expect(nudges(a.llm)[0]).toContain("mới có phần đầu của bien-ban.docx");
+    expect(nudges(a.llm)[0]).toContain("Lùi hạn sang 05/02/2027");
+    const b = await makeController([{ calls: [{ name: "find_in_documents", args: { query: "hạn" } }] }, { text: "Ngày 05/02/2027 [[bien-ban.docx|đoạn 302]]." }], { env, profile: "work", settings: { contextTokens: 32768 } });
     await b.c.send("@bien-ban.docx chốt hạn nộp là ngày nào?");
     expect(nudges(b.llm)).toHaveLength(0);
   });

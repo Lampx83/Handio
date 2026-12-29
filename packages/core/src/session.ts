@@ -6,7 +6,8 @@ import type { Env, PageStep } from "./env";
 import { THINK_AUTO, thinkBudget } from "./effort";
 import { REVIEW_SCHEMA, namedFiles, parseReview, reviewPrompt } from "./reviewer";
 import { extOf, formatSections, isOfficeFile, isReadableDocument, readDocumentSections } from "./office/readdoc";
-import { askHint, oddFigures, saysMissing, unsourced } from "./answer-check";
+import { relatedLines } from "./office/tools";
+import { askHint, claimsSearch, keywords, oddFigures, saysMissing, unsourced } from "./answer-check";
 import { badCitations } from "./work-ctl";
 import { ATTACH_MARK, asksOnly, classifyPrompt, typedText, type TaskKind } from "./task-profile";
 import { LlmClient, LlmError, type ChatMessage, type ChatResult, type ToolSchema } from "./llm";
@@ -773,11 +774,12 @@ export class Session {
       if (doc || isOfficeFile(rel)) {
         let text = "(chưa đọc: hãy đọc tệp này trước khi nói hay dẫn bất cứ điều gì về nó)";
         try {
-          if (doc && total < 40_000) text = await doc.run(this.ctx, { path: rel, max_chars: 8000 }), names.push("@" + rel);
+          if (doc && total < 40_000) text = await this.readPart(rel, 0), names.push("@" + rel);
         } catch (e) {
           text = `(không đọc được: ${(e as Error).message})`;
         }
         total += text.length;
+        if (doc && /\.(xlsx|xlsm|csv)$/i.test(rel)) text += "\n(Cộng, đếm, so sánh các dòng của bảng này: gọi table_stats, đừng cộng nhẩm.)";
         blocks.push(`<file path="${rel}">\n${text}\n</file>`);
         continue;
       }
@@ -800,6 +802,15 @@ export class Session {
     if (!blocks.length) return text;
     if (names.length) this.emit({ type: "notice", level: "info", text: "Đã đính kèm: " + names.join(", ") });
     return `${text}${ATTACH_MARK} (tại thời điểm gửi):]\n${blocks.join("\n")}\n${ATTACH_NOTE}${await this.otherFiles(found)}`;
+  }
+
+  /**
+   * Một khúc tài liệu, tính từ `offset`. Cửa sổ rộng thì lấy 40.000 ký tự: đủ trọn hầu hết văn bản hành chính, vì mô hình thấy đoạn trả lời được ở phần đầu
+   * là dừng, kể cả khi được dặn đọc tiếp (đo 12/2026: hạn chót bị lùi ở cuối biên bản, bỏ sót hai lần trên ba lần).
+   */
+  async readPart(rel: string, offset: number): Promise<string> {
+    const max = this.ctxLimit() >= 60_000 ? 40_000 : 8000;
+    return this.tools.get("read_document")!.run({ ...this.ctx, maxOut: max + 600 }, { path: rel, offset, max_chars: max });
   }
 
   /** Tab Work: tên các tài liệu khác trong thư mục, để hỏi điều không nằm trong tệp đang mở thì agent biết tìm ở đâu. */
@@ -1438,18 +1449,22 @@ export class Agent {
     const sources = this.messages.filter((m) => m.role === "user" || m.role === "tool").map(text).join("\n");
     const odd = oddFigures(reply, sources);
     if (odd.length) why.push(`Số không khớp phép tính nào từ số liệu nguồn: ${odd.join(", ")}. Tính lại từng số bằng calc hoặc table_stats, đừng tính nhẩm.`);
-    const loose = this.question ? unsourced(reply, sources).filter((x) => !odd.includes(x)) : [];
-    if (loose.length) why.push(`Không thấy trong nguồn nào: ${loose.join(", ")}. ${this.searched ? "" : "Nếu người dùng hỏi quy định hay hạn của đơn vị họ thì tìm trong thư mục trước (find_in_documents). "}Điều bạn chỉ nhớ thì không được nêu như sự thật: bỏ con số, ngày, số hiệu ấy và nói rõ chưa tra được, cần xem văn bản nào hoặc hỏi ai; không gắn trích dẫn tài liệu của người dùng cho nó.`);
+    const loose = unsourced(reply, sources).filter((x) => !odd.includes(x));
+    if (loose.length) why.push(`Không thấy trong nguồn nào: ${loose.join(", ")}. ${this.searched ? "" : "Nếu người dùng hỏi quy định hay hạn của đơn vị họ thì tìm trong thư mục trước (find_in_documents). "}Điều bạn chỉ nhớ hoặc tự nghĩ ra thì không được nêu như sự thật: bỏ con số, ngày, số hiệu ấy, nói rõ chưa tra được, cần xem loại văn bản nào hoặc hỏi ai; không có số để so thì không kết luận cao hay thấp; không gắn trích dẫn tài liệu của người dùng cho nó.`);
     // tài liệu dài chỉ mới có phần đầu trong ngữ cảnh: chưa đọc tiếp hay tìm thì mọi kết luận về nó đều có thể đã bị sửa ở phần sau
-    const half = this.question && !this.searched && !this.readOn ? /<file path="([^"\n]+)">\n(?:(?!<\/file>)[\s\S])*?⚠ MỚI ĐỌC (\d+)%/.exec(text(this.turnMsg)) : null;
-    if (half) why.unshift(`Bạn mới xem ${half[2]}% của ${half[1]} mà đã kết luận. Hãy read_document tệp ấy với offset đã ghi cho tới hết (hoặc find_in_documents các từ khoá của câu hỏi), xem phần sau có sửa đổi gì không, rồi mới trả lời.`);
-    if (!half && !this.searched && saysMissing(reply)) {
-      const others = await s.otherFiles([]);
-      if (others) why.push(`Bạn nói tài liệu không có điều được hỏi nhưng chưa tìm ở các tệp khác.${others.replace("\n", " ")} Hãy tìm bằng find_in_documents với 2–3 từ khoá của câu hỏi, đọc tệp có vẻ đúng, rồi mới kết luận. Phần kiến thức chung trong câu trả lời thì giữ.`);
+    const half = this.question && !this.searched && !this.readOn ? /<file path="([^"\n]+)">\n(?:(?!<\/file>)[\s\S])*?đọc tiếp bằng offset=(\d+)\)/.exec(text(this.turnMsg)) : null;
+    // đưa thẳng phần tiếp theo thay vì chỉ nhắc: bị nhắc mà không gọi công cụ thì mô hình nói "đã đọc hết" dù chưa
+    if (half) why.unshift(`Bạn đã kết luận khi mới có phần đầu của ${half[1]}. Phần tiếp theo ở cuối tin này: xem nó có sửa đổi hay bổ sung điều bạn vừa nói không. Nếu vẫn còn phần chưa đọc thì nói rõ, không được nói là đã đọc hết.`);
+    const more = half ? await s.readPart(half[1], Number(half[2])).catch(() => "") : "";
+    if (!half && !this.searched && (saysMissing(reply) || claimsSearch(reply))) {
+      // hệ thống tự tìm rồi đưa kết quả: chỉ nhắc "hãy tìm" thì mô hình nhiều lần đáp "đã kiểm tra" mà không gọi công cụ nào
+      const words = keywords(this.asks[0] ?? "");
+      const r = await relatedLines(s.ctx, words).catch(() => ({ files: 0, lines: [] as string[] }));
+      if (r.files > 1) why.push(`Bạn chưa tìm trong thư mục. Hệ thống vừa tìm giúp trong ${r.files} tài liệu với từ khoá "${words.join(", ")}": ${r.lines.length ? `\n${r.lines.join("\n")}\nDòng nào trả lời được câu hỏi thì dùng và dẫn đúng ký hiệu ở đầu dòng; không dòng nào đúng ý` : "không có dòng nào khớp. Khi ấy"} thì nói một câu là đã tìm trong thư mục mà không thấy, rồi chỉ người hoặc nơi có thể hỏi. Phần kiến thức chung trong câu trả lời thì giữ.`);
     }
     if (!why.length) return null;
     this.answerChecked = true;
-    return `[Hệ thống] Câu trả lời vừa rồi cần sửa trước khi chốt. ${why.join(" ")} Sau đó viết lại TOÀN BỘ câu trả lời, gọn, đúng ngôn ngữ người dùng đã hỏi; vào thẳng nội dung, không mở đầu kiểu "Sửa lại".`;
+    return `[Hệ thống] Câu trả lời vừa rồi cần sửa trước khi chốt. ${why.join(" ")} Sau đó viết lại TOÀN BỘ câu trả lời, gọn, đúng ngôn ngữ người dùng đã hỏi; vào thẳng nội dung, không mở đầu kiểu "Sửa lại".${more ? `\n<file path="${half![1]}">\n${more}\n</file>` : ""}`;
   }
 
   /**

@@ -5,9 +5,13 @@
 import { fold } from "./office/readdoc";
 import { typedText } from "./task-profile";
 
-const MISSING_RE = /\b(khong|chua) (thay |co |he )?(neu|de cap|quy dinh|thay|co thong tin|co muc|co so|ghi|chua|liet ke|noi)\b|\bkhong co (thong tin|du lieu|noi dung|quy dinh|muc nao|ngay|so )|\b(does not|doesn't|not) (state|mention|specif|include|found|contain)/;
-/** Lời đáp nói rằng tài liệu không có điều được hỏi (chỉ xét phần đầu: đó là kết luận). */
-export const saysMissing = (reply: string): boolean => MISSING_RE.test(fold(reply.slice(0, 900)).replace(/[*_`]/g, "").replace(/\s+/g, " "));
+const MISSING_RE = /\b(khong|chua) (thay |co |he )?(neu|de cap|quy dinh|thay|co thong tin|co muc|co so|ghi|chua|liet ke|noi)\b|\bkhong (tim thay|xuat hien|nam trong|co (trong|o) (file|tep|tai lieu|thu muc|cac|quy che|ke hoach))|\bkhong co (thong tin|du lieu|noi dung|quy dinh|muc nao|ngay|so )|\b(does not|doesn't|not) (state|mention|specif|include|found|contain)/;
+/** Lời đáp nói rằng tài liệu không có điều được hỏi (chỉ xét phần đầu: đó là kết luận; câu "không nêu riêng…" trong lưu ý ở cuối thì không tính). */
+export const saysMissing = (reply: string): boolean => MISSING_RE.test(fold(reply.slice(0, 300)).replace(/[*_`]/g, "").replace(/\s+/g, " "));
+
+const CLAIM_RE = /\bda (kiem tra|tim|ra soat|doc|tra cuu|xem)( \S+){0,4} (cac|tat ca|toan bo|nhung) (\S+ )?(tep|file|tai lieu|thu muc)|\b(searched|checked|reviewed) (all |the )?(other |remaining )?(files|documents|folder)/;
+/** Lời đáp khoe đã tìm hay đã đọc các tệp khác. */
+export const claimsSearch = (reply: string): boolean => CLAIM_RE.test(fold(reply).replace(/[*_`]/g, "").replace(/\s+/g, " "));
 
 const BIG_RE = /(?<![\d.,])\d{1,3}(?:[.,]\d{3})+(?![\d]|[.,]\d)/g;
 const bigs = (t: string): number[] => [...t.matchAll(BIG_RE)].map((m) => Number(m[0].replace(/[.,]/g, "")));
@@ -33,7 +37,9 @@ export function oddFigures(reply: string, sources: string): string[] {
   const known = new Set(src), said = bigs(reply), odd: string[] = [];
   const pool = [...new Set([...said, ...src.slice(0, 120)])];
   const srcSeq = [...bigs(sources), ...plain(sources)].slice(0, 2000);
-  for (const line of reply.split("\n")) {
+  const near3 = (n: number) => String(n).replace(/0+$/, "").length >= 3; // 47.550.000 là kết quả tính; 10.000.000 là số lấy làm ví dụ
+  const derived = (n: number) => known.has(n) || src.some((a) => n > a && n % a === 0 && n / a <= 400) || pool.some((a) => a > n && pool.includes(a - n) && known.has(a)) || isRunSum(n, srcSeq) || isRunSum(n, said.filter((x) => x !== n));
+  for (const line of reply.replace(/\*\*/g, "").split("\n")) {
     const nums = bigs(line);
     if (!nums.length) continue;
     for (const m of line.matchAll(/(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s?%/g)) {
@@ -43,8 +49,8 @@ export function oddFigures(reply: string, sources: string): string[] {
       const near = (x: number) => Math.abs(x * 100 - p) <= tol;
       if (!pool.some((b) => b > 0 && pool.some((a) => a !== b && (near(a / b) || near(Math.abs(a - b) / b))))) odd.push(raw + "%");
     }
-    if (nums.length === 1 && !known.has(nums[0]) && /\btong\b/.test(fold(line)) && !/[×x*+=]/.test(line.replace(/\p{L}+/gu, "")) && !isRunSum(nums[0], srcSeq) && !isRunSum(nums[0], said.filter((x) => x !== nums[0])))
-      odd.push(nums[0].toLocaleString("vi-VN"));
+    const sums = /\btong\b/.test(fold(line)) && nums.length === 1;
+    if (!/[×x*+=]/.test(line.replace(/\p{L}+/gu, ""))) for (const n of nums) if ((sums || near3(n)) && !derived(n)) odd.push(n.toLocaleString("vi-VN"));
   }
   return [...new Set(odd)].slice(0, 6);
 }
@@ -76,7 +82,15 @@ export function askHint(text: string, before: string | undefined): string {
   const t = typedText(text).trim();
   const norm = (x: string) => fold(x.replace(/@\S+/g, " ")).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   if (before && norm(t).length >= 8 && norm(t) === norm(typedText(before))) return "\n\n[Người dùng hỏi lại đúng câu trước: lần trả lời trước chưa giúp được. Đừng lặp lại ý và cách trình bày cũ: giải thích bằng một ví dụ đời thường, rồi hỏi họ vướng ở chỗ nào.]";
+  if (/\b(lam|viet|sua|chinh|trinh bay)( \S+){0,5} (hay|tot|dep|muot|chuyen nghiep|hap dan|chin chu) (hon|len)\b/.test(fold(t)) && text !== t) return "\n\n[Giữ nguyên mọi dữ kiện trong tệp: chỉ cải thiện bố cục, thứ tự và câu chữ. Tên người, hạn, mục tiêu, thiết bị, số tiền không có trong tệp thì KHÔNG đưa vào bản mới; điều còn thiếu thì liệt kê ngắn thành gợi ý trong câu trả lời.]";
   const bare = t.replace(/@\S+/g, " ");
   if (/^[\x00-\x7F\u2018-\u201D]+$/.test(bare) && new Set((bare.match(EN_RE) ?? []).map((x) => x.toLowerCase())).size >= 2) return "\n\n[The user wrote in English: answer in English.]";
   return "";
+}
+
+const STOP = new Set("la gi va cua cho the nao bao nhieu nhi a ah oi thi ma co khong duoc di mot hai ai o dau khi nay kia do giup minh toi em anh chi ban voi nhe de tu den trong ngoai ve cac nhung bi sap toi roi con hay hoac nen can phai vay sao the what is the a an of for in on are does do how when who which".split(" "));
+/** Từ khoá của câu hỏi, để hệ thống tự tìm trong thư mục. */
+export function keywords(question: string): string[] {
+  const words = fold(typedText(question).replace(/@\S+/g, " ")).match(/[\p{L}\p{N}]{2,}/gu) ?? [];
+  return [...new Set(words.filter((w) => !STOP.has(w)))].slice(0, 12);
 }

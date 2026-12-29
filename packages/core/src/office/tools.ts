@@ -216,6 +216,29 @@ async function readOffice(ctx: ToolContext, a: any): Promise<string> {
   return out + (await piiNote(bytes, extOf(abs)));
 }
 
+/** Các dòng trong tài liệu của thư mục khớp nhiều từ khoá nhất (đã bỏ dấu), kèm vị trí để trích. Khác find_in_documents: không đòi đủ mọi từ. */
+export async function relatedLines(ctx: ToolContext, words: string[], max = 10): Promise<{ files: number; lines: string[] }> {
+  const hits: { n: number; text: string }[] = [];
+  let files = 0;
+  const need = Math.min(2, words.length);
+  if (need) for await (const f of walk(ctx, ctx.root)) {
+    if (!isReadableDocument(f)) continue;
+    if (++files > 80) break;
+    try {
+      const st = await ctx.env.stat(f);
+      if (!st || st.size > MAX_FILE) continue;
+      for (const u of (await documentUnits(await ctx.env.readBytes(f), extOf(f))).units) {
+        const set = new Set(fold(u.text).match(/[\p{L}\p{N}]{2,}/gu) ?? []);
+        const n = words.filter((w) => set.has(w)).length;
+        if (n >= need) hits.push({ n, text: `${citeToken(relPath(ctx, f), u.loc)} ${u.text.replace(/\s+/g, " ").trim().slice(0, 220)}` });
+      }
+    } catch {
+      /* tệp hỏng: bỏ qua */
+    }
+  }
+  return { files, lines: hits.sort((a, b) => b.n - a.n).slice(0, max).map((h) => h.text) };
+}
+
 export function officeTools(env: Env): Tool[] {
   registerOfficeReader(env, { read: readOffice, units: async (bytes, path) => (await documentUnits(bytes, extOf(path))).units });
   const tools: Tool[] = [
