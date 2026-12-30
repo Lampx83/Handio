@@ -177,6 +177,8 @@ export function dangerousReason(command: string, root: string, depth = 0, shell:
     const d = dangerousCmd(command, root);
     if (d) return d;
   }
+  // $HOME, $PWD viết thẳng ra để nhận được đích: "rm -rf $HOME" cũng là xoá thư mục nhà
+  if (shell === "posix") command = command.replace(/\$(?:HOME\b|\{HOME\})/g, "~").replace(/\$(?:PWD\b|\{PWD\})/g, () => root);
   if (/(curl|wget)\b[^\n]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/.test(command)) return "tải mã từ mạng rồi chạy thẳng";
   if (/:\(\)\s*\{/.test(command)) return "fork bomb";
   if (/\bsudo\b|\bdoas\b/.test(command)) return "dùng quyền root (sudo)";
@@ -189,7 +191,7 @@ export function dangerousReason(command: string, root: string, depth = 0, shell:
     let argv = s.argv.slice();
     while (argv.length && (WRAPPERS.has(argv[0]) || /^\w+=/.test(argv[0]))) argv = argv.slice(1);
     if (!argv.length) continue;
-    const cmd = argv[0];
+    const cmd = argv[0].replace(/^.*\/(?=[^/]+$)/, ""); // /bin/rm cũng là rm
     const rest = argv.slice(1);
     if (SHELLS.has(cmd) && depth < 3) {
       const ci = rest.findIndex((a) => /^-[a-z]*c$/.test(a));
@@ -331,6 +333,18 @@ const PKG_ROUTINE = new Set(["run", "run-script", "test", "t", "build", "start",
 const TOOLS_ROUTINE = new Set(["tsc", "vitest", "jest", "pytest", "eslint", "prettier", "ruff", "mypy", "black", "make", "mkdir", "touch", "cp", "mv", "cd", "node", "python", "python3", "pwd"]);
 const GIT_ROUTINE = new Set(["add", "commit", "status", "diff", "log", "show", "branch", "tag", "checkout", "switch", "restore", "stash", "init"]);
 const GIT_DISCARD = new Set([".", "-f", "--force", "--discard-changes", "-B", "-C"]);
+/** Lệnh git cục bộ làm mất việc chưa lưu, nhánh, hay ngăn xếp: không tự chạy ở chế độ tự động. */
+function gitLosesWork(sub: string, args: string[]): boolean {
+  const free = args.filter((a) => !a.startsWith("-"));
+  if (["checkout", "switch", "restore"].includes(sub) && args.some((a) => GIT_DISCARD.has(a))) return true;
+  if (sub === "restore") return !(args.includes("--staged") || args.includes("-S")) || args.includes("--worktree") || args.includes("-W");
+  // "checkout tệp" bỏ thay đổi của tệp; "checkout nhánh" thì git tự từ chối nếu sẽ mất
+  if (sub === "checkout") return args.includes("--") || args.some((a) => /^(-p|--patch|--ours|--theirs|--pathspec)/.test(a)) || (!args.some((a) => a === "-b" || a === "--orphan") && (free.length > 1 || /\.[A-Za-z0-9]{1,5}$/.test(free[0] ?? "")));
+  if (sub === "stash") return ["drop", "clear"].includes(args[0] ?? "");
+  if (sub === "branch") return args.some((a) => /^-[a-zA-Z]*[DMCf]/.test(a) || a === "--force");
+  if (sub === "tag") return args.some((a) => /^-[a-zA-Z]*[df]/.test(a) || a === "--delete" || a === "--force");
+  return false;
+}
 
 /**
  * Lệnh thường ngày khi lập trình, an toàn để tự chạy trong dự án: build/test/cài gói, tạo/chép/đổi tên, git cục bộ.
@@ -350,7 +364,7 @@ export function isRoutineSegment(s: Segment, root: string): boolean {
   if (cmd === "git") {
     const sub = args[0];
     if (!sub || sub.startsWith("-") || !GIT_ROUTINE.has(sub)) return false;
-    if (["checkout", "switch", "restore"].includes(sub) && args.slice(1).some((a) => GIT_DISCARD.has(a))) return false; // sẽ bỏ thay đổi chưa lưu
+    if (gitLosesWork(sub, args.slice(1))) return false;
     return !args.some((a) => a.startsWith("--exec") || a.startsWith("--output"));
   }
   return TOOLS_ROUTINE.has(cmd);

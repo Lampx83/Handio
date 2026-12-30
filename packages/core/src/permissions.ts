@@ -1,6 +1,6 @@
 import { commandPatternToRegExp, matchGlob } from "./glob";
 import { isSensitivePath } from "./sensitive";
-import { dangerousReason, isReadonlySegment, isRoutineSegment, parseCommand, type ShellKind } from "./shell";
+import { dangerousReason, isReadonlySegment, isRoutineSegment, parseCommand, type Segment, type ShellKind } from "./shell";
 
 /**
  * Chế độ:
@@ -31,6 +31,12 @@ export type Decision = { decision: "allow" | "deny" | "ask"; reason: string };
 /** Đường dẫn có thể làm agent tự cấp quyền cho chính nó hoặc phá lịch sử git → luôn hỏi (trừ bypass). */
 export const PROTECTED = [".git/**", ".neuagent/**", ".agents/rules/**", ".claude/rules/**", "NEUAGENT.md", "NEUAGENT.local.md", "AGENTS.md", "CLAUDE.md", "**/NEUAGENT.md", "**/AGENTS.md", "**/CLAUDE.md"];
 
+/** Không phân biệt hoa thường: trên macOS và Windows, ".GIT/config" chính là ".git/config". */
+const isProtected = (rel: string): boolean => {
+  const r = rel.replace(/\\/g, "/").replace(/^(\.\/)+/, "").toLowerCase();
+  return PROTECTED.some((p) => matchGlob(p.toLowerCase(), r) || (p.endsWith("/**") && p.slice(0, -3) === r.replace(/\/$/, "")));
+};
+
 function parseRule(rule: string): { tool: string; arg?: string } | null {
   const m = /^([^()]+?)(?:\((.*)\))?$/s.exec(rule.trim());
   return m ? { tool: m[1].trim(), arg: m[2] } : null;
@@ -52,6 +58,8 @@ export class Permissions {
   tainted = false;
   /** Trình chạy lệnh đang dùng: Windows chạy qua cmd.exe, có luật nháy khác hẳn sh. */
   shell: ShellKind = "posix";
+  /** Cấu hình git của kho có mục lạ có thể chạy chương trình khác (xem git-safe.ts): lệnh git chỉ-đọc cũng phải hỏi. */
+  gitUntrusted = false;
 
   constructor(rules: PermissionRules, mode: Mode, private root: string) {
     this.allow = rules.allow.slice();
@@ -92,6 +100,17 @@ export class Permissions {
     return null;
   }
 
+  private readonlySeg(s: Segment): boolean {
+    return isReadonlySegment(s, this.root) && !(this.gitUntrusted && s.argv[0] === "git" && s.argv[1] !== "--version");
+  }
+
+  /** Việc thường ngày ở chế độ tự động, trừ khi chạm tệp cấu hình và lịch sử git được bảo vệ (cp x AGENTS.md, mv y .git/hooks/z). */
+  private routineSeg(s: Segment): boolean {
+    if (this.gitUntrusted && s.argv[0] === "git" && s.argv[1] !== "--version") return false;
+    if (["cp", "mv", "touch", "mkdir"].includes(s.argv[0]) && s.argv.slice(1).some((a) => isProtected(a.startsWith(this.root + "/") ? a.slice(this.root.length + 1) : a))) return false;
+    return isRoutineSegment(s, this.root);
+  }
+
   decide(tool: ToolInfo, args: Record<string, unknown>, target: TargetInfo = {}): Decision {
     const name = tool.name;
     const isBash = name === "bash";
@@ -108,12 +127,12 @@ export class Permissions {
       if (rule) return { decision: "deny", reason: "Bị chặn bởi quy tắc deny: " + rule };
     }
 
-    const bashReadonly = isBash && !!segs && segs.length > 0 && segs.every((s) => isReadonlySegment(s, this.root));
+    const bashReadonly = isBash && !!segs && segs.length > 0 && segs.every((s) => this.readonlySeg(s));
 
     if (this.mode === "plan" && !tool.readonly && name !== "exit_plan_mode" && !bashReadonly)
       return { decision: "deny", reason: "Đang ở chế độ plan (chỉ đọc). Hãy hoàn tất kế hoạch rồi gọi exit_plan_mode." };
 
-    if (tool.kind === "edit" && target.rel !== undefined && this.mode !== "bypass" && PROTECTED.some((p) => matchGlob(p, target.rel!)))
+    if (tool.kind === "edit" && target.rel !== undefined && this.mode !== "bypass" && isProtected(target.rel))
       return { decision: "ask", reason: "File cấu hình/lịch sử của dự án: luôn cần bạn duyệt." };
 
     // Chế độ "Toàn quyền" (bypass) là lựa chọn rõ ràng của người dùng: không hỏi gì nữa (chỉ lệnh nguy hiểm và quy tắc deny ở trên vẫn chặn).
@@ -132,15 +151,15 @@ export class Permissions {
     if (isBash) {
       if (segs && segs.length) {
         // mọi đoạn phải được cho phép riêng lẻ; đoạn ghi ra file bằng `>` thì không bao giờ tự khớp quy tắc
-        const ok = segs.every((s) => isReadonlySegment(s, this.root) || (!s.redirectsOut && rules.some((r) => this.bashRuleMatches(r, s.raw))));
+        const ok = segs.every((s) => this.readonlySeg(s) || (!s.redirectsOut && rules.some((r) => this.bashRuleMatches(r, s.raw))));
         if (ok) return { decision: "allow", reason: bashReadonly ? "lệnh chỉ-đọc an toàn" : "mọi đoạn lệnh khớp quy tắc allow" };
-        if (this.mode === "auto" && segs.every((s) => isRoutineSegment(s, this.root) || (!s.redirectsOut && rules.some((r) => this.bashRuleMatches(r, s.raw)))))
+        if (this.mode === "auto" && segs.every((s) => this.routineSeg(s) || (!s.redirectsOut && rules.some((r) => this.bashRuleMatches(r, s.raw)))))
           return { decision: "allow", reason: "lệnh thường ngày trong dự án (chế độ auto)" };
       }
       // lệnh phức tạp không phân tích được: chỉ quy tắc allow KHÔNG kèm đối số (vd "bash") mới áp dụng
       if (!segs && rules.some((r) => parseRule(r)?.tool === "bash" && parseRule(r)?.arg === undefined))
         return { decision: "allow", reason: "khớp quy tắc allow: bash" };
-      return { decision: "ask", reason: "" };
+      return { decision: "ask", reason: this.gitUntrusted && segs?.some((s) => s.argv[0] === "git") ? "Kho git này có cấu hình riêng có thể chạy chương trình khác. Chỉ cho phép nếu bạn tin nguồn của thư mục." : "" };
     }
     if (rules.some((r) => this.fileRuleMatches(r, tool, target))) return { decision: "allow", reason: "khớp quy tắc allow" };
     if (tool.kind === "edit" && (this.mode === "acceptEdits" || this.mode === "auto")) return { decision: "allow", reason: "chế độ " + this.mode };
@@ -155,6 +174,16 @@ export class Permissions {
       const segs = parseCommand(String(args.command ?? ""), this.shell);
       const first = segs?.[0]?.argv ?? [];
       if (segs && segs.length === 1 && first.length) {
+        // lệnh chạy hay xoá được bất cứ thứ gì tuỳ tham số: chỉ nhớ đúng việc vừa duyệt, không mở cho mọi tham số
+        const bin = first[0].replace(/^.*\//, "");
+        const script = /^(python[\d.]*|py|node|deno|bun|ruby|perl|php|sh|bash|zsh|dash|powershell|pwsh|cmd)(\.exe)?$/i.test(bin);
+        if (script || /^(rm|rmdir|del|rd|find|xargs|env|nohup|time|nice|exec|command)$/.test(bin) || (bin === "git" && !["add", "commit", "status", "diff", "log", "show", "fetch", "pull", "switch"].includes(first[1] ?? ""))) {
+          if (segs[0].redirectsOut || /\*/.test(segs[0].raw)) return "(lệnh này: chỉ cho phép một lần)";
+          const mod = first[1] === "-m" && !!first[2];
+          rule = script && (mod || (first[1] && !first[1].startsWith("-"))) ? `bash(${first.slice(0, mod ? 3 : 2).join(" ")} *)` : `bash(${segs[0].raw})`;
+          if (!this.sessionAllow.includes(rule)) this.sessionAllow.push(rule);
+          return rule;
+        }
         const n = ["git", "npm", "pip", "pip3", "docker", "cargo", "yarn", "pnpm", "go", "make", "uv", "poetry", "npx"].includes(first[0]) && first.length > 1 ? 2 : 1;
         rule = `bash(${first.slice(0, n).join(" ")} *)`;
       } else return "(lệnh phức tạp: chỉ cho phép một lần)";

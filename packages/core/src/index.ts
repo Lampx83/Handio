@@ -3,6 +3,7 @@ export * from "./glob";
 export * from "./diff";
 export * from "./env";
 export * from "./shell";
+export * from "./git-safe";
 export * from "./permissions";
 export * from "./llm";
 export * from "./effort";
