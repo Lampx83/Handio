@@ -69,6 +69,8 @@ Không bao giờ ghi bí mật vào mã nguồn hay chat. Đặt vào **GitHub �
 | `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` | `.pfx` (base64) và mật khẩu — hoặc cấu hình dịch vụ ký đám mây của nhà cấp |
 | Variables `NEU_AUTH_TENANT`, `NEU_AUTH_CLIENT_ID` | Cấu hình đăng nhập SSO (không bí mật) |
 
+**Tạm phát hành bản Mac không ký** (Apple từ chối notarize, ví dụ lỗi 403 về thỏa thuận): `gh variable set MAC_SIGN --body off`. Secret giữ nguyên; `signing.json` ghi đúng là chưa ký. Apple thông lại thì `gh variable delete MAC_SIGN`. `RELEASE_REQUIRE_SIGNED=true` vẫn thắng: thiếu chữ ký thì dừng.
+
 Rồi gắn tag `v0.2.0` (hoặc chạy tay workflow **Release**). Workflow dựng, **ký, notarize**, kiểm tra chữ ký (`scripts/verify-signature.mjs`), tạo `SHA256SUMS.txt` và **bằng chứng nguồn gốc** (GitHub build provenance: tệp do chính repo này dựng từ commit này), rồi tạo bản nháp trên GitHub Releases. Chạy tại máy Mac: `NEU_REQUIRE_SIGNED=1 npm run dist -w @neu/agent-desktop --` hoặc `npm run dist:signed`. Thiếu điều kiện ký mà đặt `NEU_REQUIRE_SIGNED=1` thì script **dừng**, không phát hành bản không ký.
 
 Kiểm tra bản đã dựng: `npm run verify:signature -w @neu/agent-desktop` (macOS: `codesign`, `spctl` phải báo *Notarized Developer ID*, `stapler validate`; Windows: Authenticode hợp lệ). Kết quả ghi vào `release/signing.json` và `latest.json`; trang tải chỉ hiện “Đã ký bởi …” khi **thật sự** đã ký, ngược lại vẫn nhắc cách mở bản chưa ký.
